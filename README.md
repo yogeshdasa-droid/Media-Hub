@@ -1,10 +1,29 @@
+<p align="center">
+  <img src="src-tauri/icons/128x128@2x.png" width="96" alt="K-Movies">
+</p>
+
 <h1 align="center">K-Movies 5.0</h1>
 
-<p align="center"><b>English</b> · <a href="README.es.md">Español</a></p>
+<p align="center">
+  <b>Movie catalog for Windows with TMDb posters and metadata, IMDb ratings,<br>
+  a built-in player (mpv), continue watching, watch history and Letterboxd sync.</b>
+</p>
 
-A movie catalog for Windows. It scans your folders, identifies each movie with TMDb and shows it with its poster, overview, cast and IMDb and TMDb ratings. It plays them in its own player (or in VLC), remembers where you left off and keeps your watch history, which you can send to Letterboxd.
+<p align="center">
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-backend-CE422B?logo=rust&logoColor=white">
+  <img alt="React" src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black">
+  <img alt="Languages" src="https://img.shields.io/badge/languages-en%20%7C%20es-F5C542">
+</p>
 
-![K-Movies: library with filters and "Continue watching"](docs/screenshot.jpg)
+<p align="center">
+  <b>English</b> · <a href="README.es.md">Español</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshot.jpg" alt="K-Movies library with the filter panel and the Continue watching row" width="900">
+</p>
 
 ## Features
 
