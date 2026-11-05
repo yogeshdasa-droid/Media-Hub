@@ -4,7 +4,7 @@
 
 Catálogo de películas para Windows. Escanea tus carpetas, identifica cada película con TMDb y la muestra con póster, sinopsis, reparto y notas de IMDb y TMDb. Las reproduce en su propio reproductor (o en VLC), recuerda por dónde ibas y lleva tu historial, que puedes pasar a Letterboxd.
 
-![K-Movies: biblioteca con filtros y "Seguir viendo"](docs/screenshot-es.png)
+![K-Movies: biblioteca con filtros y "Seguir viendo"](docs/screenshot-es.jpg)
 
 ## Qué hace
 

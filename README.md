@@ -4,7 +4,7 @@
 
 A movie catalog for Windows. It scans your folders, identifies each movie with TMDb and shows it with its poster, overview, cast and IMDb and TMDb ratings. It plays them in its own player (or in VLC), remembers where you left off and keeps your watch history, which you can send to Letterboxd.
 
-![K-Movies: library with filters and "Continue watching"](docs/screenshot.png)
+![K-Movies: library with filters and "Continue watching"](docs/screenshot.jpg)
 
 ## Features
 
