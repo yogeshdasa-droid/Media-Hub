@@ -202,7 +202,8 @@
     "delete": "Delete this viewing",
     "unmarkTitle": "Remove from Watched?",
     "unmarkMessage": "All {{count}} viewings in its history will be deleted.",
-    "unmark": "Remove from Watched"
+    "unmark": "Remove from Watched",
+    "source_klog": "K-Log"
   },
   "rating": {
     "mine": "My rating",
@@ -239,6 +240,25 @@
     "pending_other": "{{count}} to Pending.",
     "unmatched_one": "{{count}} not found",
     "unmatched_other": "{{count}} not found"
+  },
+  "klog": {
+    "intro": "Syncs your history and Watchlist with your K-Log page: what you watch here shows up there, and what you log there shows up here.",
+    "url": "Address",
+    "key": "Sync key",
+    "keyHint": "Create it in K-Log → Settings → K-Movies.",
+    "connect": "Connect and sync",
+    "syncNow": "Sync now",
+    "disconnect": "Disconnect",
+    "syncing": "Syncing…",
+    "synced": "Synced: {{received}} changes received and {{sent}} sent.",
+    "last": "Last sync: {{when}}.",
+    "error": "The last sync failed: {{error}}",
+    "badKey": "K-Log does not accept that key.",
+    "notKlog": "There is no K-Log at that address.",
+    "unreachable": "K-Log cannot be reached.",
+    "busy": "A sync is already running.",
+    "backup": "Before the first sync a copy of your library is saved as kmovies-before-klog.db in the data folder.",
+    "auto": "While K-Movies is open it syncs every 30 seconds."
   },
   "person": {
     "count_one": "{{count}} film in your collection",

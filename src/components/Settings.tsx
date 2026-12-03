@@ -9,6 +9,7 @@ import { api, parseDbDate, type Player } from "../api";
 import { available, setLanguage } from "../i18n";
 import { useStore } from "../store";
 import { formatDate } from "../util";
+import { KlogSettings } from "./KlogSettings";
 import { LetterboxdSettings } from "./LetterboxdSettings";
 import { PLAYER_LANGS, SubtitleSettings } from "./SubtitleSettings";
 
@@ -185,7 +186,7 @@ export function Settings() {
 
   // Secciones a la izquierda: al pulsar una se va a ella; al desplazarse se marca la que se ve.
   const bodyRef = useRef<HTMLDivElement>(null);
-  const sections = ["appearance", "window", "player", "libraries", "tmdb", "letterboxd", "about"];
+  const sections = ["appearance", "window", "player", "libraries", "tmdb", "letterboxd", "klog", "about"];
   const [active, setActive] = useState(sections[0]);
   // Mientras se desplaza por un clic en la lista, no se va marcando cada sección por la que pasa.
   const jumping = useRef(false);
@@ -245,7 +246,7 @@ export function Settings() {
           <nav className="settings-nav">
             {sections.map((id) => (
               <button key={id} className={active === id ? "active" : undefined} onClick={() => goTo(id)}>
-                {id === "letterboxd" ? "Letterboxd" : t(`settings.nav_${id}`)}
+                {id === "letterboxd" ? "Letterboxd" : id === "klog" ? "K-Log" : t(`settings.nav_${id}`)}
               </button>
             ))}
           </nav>
@@ -444,6 +445,10 @@ export function Settings() {
 
             <Section id="letterboxd" title="Letterboxd">
               <LetterboxdSettings />
+            </Section>
+
+            <Section id="klog" title="K-Log">
+              <KlogSettings />
             </Section>
 
             <Section id="about" title={t("settings.about")}>

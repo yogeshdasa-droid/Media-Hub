@@ -49,7 +49,7 @@ export interface HistoryEntry {
   watchedAt: string;
   rating: number | null;
   rewatch: boolean;
-  source: "manual" | "player" | "letterboxd" | "kmovies4";
+  source: "manual" | "player" | "letterboxd" | "kmovies4" | "klog";
 }
 
 /** Lo que se está reproduciendo ahora. */
@@ -239,6 +239,8 @@ export interface AppInfo {
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   getSettings: () => invoke<Record<string, string>>("get_settings"),
+  klogTest: (url: string, key: string) => invoke<void>("klog_test", { url, key }),
+  klogSync: () => invoke<{ received: number; sent: number }>("klog_sync"),
   setSetting: (key: string, value: string) => invoke<void>("set_setting", { key, value }),
   listLibraries: () => invoke<Library[]>("list_libraries"),
   addLibrary: (path: string) => invoke<void>("add_library", { path }),
@@ -327,6 +329,7 @@ export const onPlayback = (cb: (p: NowPlaying[]) => void): Promise<UnlistenFn> =
 export const onPlayerState = (cb: (p: PlayerState) => void): Promise<UnlistenFn> =>
   getCurrentWebviewWindow().listen<PlayerState>("player-state", (e) => cb(e.payload));
 
+export const onKlogSynced = (cb: () => void): Promise<UnlistenFn> => listen("klog-synced", () => cb());
 export const onLibraryChanged = (cb: () => void): Promise<UnlistenFn> => listen("library-changed", () => cb());
 
 /** Ruta local de la caché → URL que puede cargar el WebView. */

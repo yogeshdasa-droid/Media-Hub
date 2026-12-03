@@ -202,7 +202,8 @@
     "delete": "Borrar este visionado",
     "unmarkTitle": "¿Quitar de Vistas?",
     "unmarkMessage": "Se borrarán los {{count}} visionados de su historial.",
-    "unmark": "Quitar de Vistas"
+    "unmark": "Quitar de Vistas",
+    "source_klog": "K-Log"
   },
   "rating": {
     "mine": "Mi nota",
@@ -239,6 +240,25 @@
     "pending_other": "{{count}} a Pendientes.",
     "unmatched_one": "{{count}} no se ha encontrado",
     "unmatched_other": "{{count}} no se han encontrado"
+  },
+  "klog": {
+    "intro": "Sincroniza tu historial y Pendientes con tu página de K-Log: lo que veas aquí aparece allí, y lo que apuntes allí aparece aquí.",
+    "url": "Dirección",
+    "key": "Clave de sincronización",
+    "keyHint": "Se crea en K-Log → Settings → K-Movies.",
+    "connect": "Conectar y sincronizar",
+    "syncNow": "Sincronizar ahora",
+    "disconnect": "Desconectar",
+    "syncing": "Sincronizando…",
+    "synced": "Sincronizado: {{received}} cambios recibidos y {{sent}} enviados.",
+    "last": "Última sincronización: {{when}}.",
+    "error": "La última sincronización falló: {{error}}",
+    "badKey": "K-Log no acepta esa clave.",
+    "notKlog": "En esa dirección no hay un K-Log.",
+    "unreachable": "No se puede conectar con K-Log.",
+    "busy": "Ya hay una sincronización en marcha.",
+    "backup": "Antes de la primera sincronización se guarda una copia de tu biblioteca en kmovies-before-klog.db, en la carpeta de datos.",
+    "auto": "Mientras K-Movies está abierto, se sincroniza cada 30 segundos."
   },
   "person": {
     "count_one": "{{count}} película en tu colección",

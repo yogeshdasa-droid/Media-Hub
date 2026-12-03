@@ -1,4 +1,4 @@
-import { CalendarPlus, Hand, History as HistoryIcon, Play, RotateCcw, Trash2 } from "lucide-react";
+import { CalendarPlus, Globe, Hand, History as HistoryIcon, Play, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorText, movieMenu, openMenu } from "../actions";
@@ -15,7 +15,7 @@ function inputDate(d: Date | null = new Date()): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-const SOURCE_ICON = { player: Play, manual: Hand, letterboxd: HistoryIcon, kmovies4: HistoryIcon };
+const SOURCE_ICON = { player: Play, manual: Hand, letterboxd: HistoryIcon, kmovies4: HistoryIcon, klog: Globe };
 
 function SourceTag({ entry }: { entry: HistoryEntry }) {
   const { t } = useTranslation();

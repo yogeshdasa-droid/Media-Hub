@@ -2,6 +2,7 @@ mod db;
 mod frames;
 mod images;
 mod imdb;
+mod klog;
 mod letterboxd;
 mod library;
 mod mpv;
@@ -601,6 +602,17 @@ fn move_old_data_dir() -> Option<PathBuf> {
     }
 }
 
+#[tauri::command]
+async fn klog_test(state: State<'_, AppState>, url: String, key: String) -> CmdResult<()> {
+    let http = state.http.clone();
+    klog::test(&http, &url, &key).await.map_err(err)
+}
+
+#[tauri::command]
+async fn klog_sync(app: AppHandle) -> CmdResult<klog::SyncResult> {
+    klog::sync(&app).await.map_err(err)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let old_data_dir = move_old_data_dir();
@@ -645,6 +657,8 @@ pub fn run() {
             });
             // Archivos nuevos o borrados en las carpetas de la biblioteca: se reescanea solo.
             watch::start(app.handle());
+            // Historial y Pendientes con K-Log (si está configurado en Ajustes).
+            klog::start(app.handle());
             // libmpv va dentro del ejecutable: se descomprime ya, en segundo plano, si hace falta.
             mpv::prepare(lib_dir);
             // Cerrar o minimizar al icono, recordar el tamaño y la posición, y cerrar las películas
@@ -715,6 +729,8 @@ pub fn run() {
             dismiss_transfers,
             delete_file,
             user_locales,
+            klog_test,
+            klog_sync,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -12,6 +12,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/003_file_sub_style.sql"),
     include_str!("../migrations/004_item_frame.sql"),
     include_str!("../migrations/005_no_zero_rating.sql"),
+    include_str!("../migrations/006_klog_sync.sql"),
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
