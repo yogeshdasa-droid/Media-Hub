@@ -14,6 +14,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/005_no_zero_rating.sql"),
     include_str!("../migrations/006_klog_sync.sql"),
     include_str!("../migrations/007_klog_unlisted.sql"),
+    include_str!("../migrations/008_klog_identify.sql"),
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

@@ -504,6 +504,28 @@ mod tests {
     }
 
     #[test]
+    fn identificar_otra_pelicula_vuelve_a_mandar_sus_visionados() {
+        let c = conn();
+        c.execute("UPDATE history SET dirty = 0, synced = 1", []).unwrap();
+        c.execute("UPDATE items SET watchlist = 1 WHERE id = 1", []).unwrap();
+        c.execute("UPDATE items SET watchlist_dirty = 0 WHERE id = 1", []).unwrap();
+        assert!(!pending(&c));
+        // -- Como hace «Identificar» (upsert_details): la misma ficha pasa a ser otra película.
+        c.execute("UPDATE items SET tmdb_id = 11 WHERE id = 1", []).unwrap();
+        let (dirty, list): (i64, i64) = c
+            .query_row("SELECT (SELECT dirty FROM history WHERE item_id = 1), (SELECT watchlist_dirty FROM items WHERE id = 1)", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((dirty, list), (1, 1));
+        let old: i64 = c.query_row("SELECT COUNT(*) FROM sync_unlisted WHERE tmdb = 10", [], |r| r.get(0)).unwrap();
+        assert_eq!(old, 1);
+        // -- Rellenar la ficha con la misma película no marca nada.
+        c.execute("UPDATE history SET dirty = 0", []).unwrap();
+        c.execute("UPDATE items SET tmdb_id = 11 WHERE id = 1", []).unwrap();
+        let dirty: i64 = c.query_row("SELECT dirty FROM history WHERE item_id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(dirty, 0);
+    }
+
+    #[test]
     fn pendientes_en_los_dos_sentidos() {
         let c = conn();
         let m = |on: bool, at: &str| RemoteMovie { tmdb: 20, watchlist: on, watchlist_at: Some("2026-12-03T09:00:00.000Z".into()), updated_at: at.into() };
