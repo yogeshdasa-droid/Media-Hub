@@ -195,6 +195,16 @@ pub fn on_main_event(app: &AppHandle, w: &WebviewWindow, event: &WindowEvent) {
             }
             // Cerrar K-Movies cierra también las películas (y guarda por dónde ibas).
             player::close_all(app);
+            // -- Si queda algo por mandar a K-Log: la ventana se va ya, y K-Movies se cierra al mandarlo (5 s como mucho).
+            if crate::klog::has_pending(app) {
+                api.prevent_close();
+                let _ = w.hide();
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    crate::klog::flush(&app).await;
+                    app.exit(0);
+                });
+            }
         }
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
             if w.is_minimized().unwrap_or(false) {

@@ -404,6 +404,27 @@ pub fn start(app: &AppHandle) {
     });
 }
 
+/// ¿Queda algo por mandar a K-Log? (Al cerrar K-Movies: entonces se espera a mandarlo, ver tray.rs.)
+pub fn has_pending(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let conn = state.db();
+    config(&conn).ok().flatten().is_some() && pending(&conn)
+}
+
+/// Manda lo que quede, como mucho 5 s (si no se puede, va la próxima vez que se abra K-Movies).
+pub async fn flush(app: &AppHandle) {
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        // -- Si justo había una en marcha, se espera a que acabe y se manda lo que quede.
+        loop {
+            match sync(app).await {
+                Err(e) if e.to_string() == "klog_busy" => tokio::time::sleep(Duration::from_millis(200)).await,
+                _ => break,
+            }
+        }
+    })
+    .await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
