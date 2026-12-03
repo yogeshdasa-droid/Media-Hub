@@ -258,7 +258,7 @@
     "unreachable": "K-Log cannot be reached.",
     "busy": "A sync is already running.",
     "backup": "Before the first sync a copy of your library is saved as kmovies-before-klog.db in the data folder.",
-    "auto": "While K-Movies is open it syncs every 30 seconds."
+    "auto": "While K-Movies is open, your changes are sent right away and the ones from K-Log arrive within 30 seconds."
   },
   "person": {
     "count_one": "{{count}} film in your collection",

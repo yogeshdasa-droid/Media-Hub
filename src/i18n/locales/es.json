@@ -258,7 +258,7 @@
     "unreachable": "No se puede conectar con K-Log.",
     "busy": "Ya hay una sincronización en marcha.",
     "backup": "Antes de la primera sincronización se guarda una copia de tu biblioteca en kmovies-before-klog.db, en la carpeta de datos.",
-    "auto": "Mientras K-Movies está abierto, se sincroniza cada 30 segundos."
+    "auto": "Mientras K-Movies está abierto, tus cambios se mandan al momento y los de K-Log llegan en menos de 30 segundos."
   },
   "person": {
     "count_one": "{{count}} película en tu colección",

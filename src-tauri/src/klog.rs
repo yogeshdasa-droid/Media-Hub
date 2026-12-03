@@ -1,6 +1,6 @@
 //! K-Log: sincroniza el historial y Pendientes con la web K-Log (Ajustes → K-Log: dirección y clave).
 //!
-//! Cada 30 s (y con «Sincronizar ahora»): primero se trae lo que ha cambiado allí desde la última vez (por número de
+//! Lo de aquí se manda al momento y lo de K-Log se trae cada 30 s (y con «Sincronizar ahora»): primero se trae lo que ha cambiado allí desde la última vez (por número de
 //! revisión) y luego se manda lo de aquí que está marcado (ver migrations/006_klog_sync.sql). Gana el cambio más
 //! reciente; lo que vuelve rebotado no cambia nada. La primera vez, cada visionado de allí se enlaza con el mismo de
 //! aquí (misma película y mismo día) y, antes, se guarda una copia de la base de datos.
@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -336,28 +336,49 @@ async fn push(app: &AppHandle, http: &reqwest::Client, url: &str, key: &str) -> 
     Ok(count)
 }
 
-/// Cada 30 s, si está configurado. Los errores quedan en el ajuste klogError (los enseña Ajustes → K-Log).
+/// ¿Hay algo de aquí por mandar? (Lo mismo que manda push.)
+fn pending(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM history h JOIN items i ON i.id = h.item_id WHERE h.dirty = 1 AND i.tmdb_id IS NOT NULL)
+             OR EXISTS (SELECT 1 FROM sync_deleted)
+             OR EXISTS (SELECT 1 FROM items WHERE watchlist_dirty = 1 AND tmdb_id IS NOT NULL)",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
+}
+
+/// Si está configurado: lo que cambia aquí se manda al momento (se mira cada 2 s) y lo de K-Log se trae cada 30 s.
+/// Si falla, no se reintenta hasta pasados 30 s. Los errores quedan en el ajuste klogError (los enseña Ajustes → K-Log).
 pub fn start(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
+        let every = Duration::from_secs(30);
+        let mut last: Option<Instant> = None;
+        let mut failed = false;
         loop {
-            let configured = {
+            let (configured, waiting) = {
                 let state = app.state::<AppState>();
                 let conn = state.db();
-                config(&conn).ok().flatten().is_some()
+                (config(&conn).ok().flatten().is_some(), pending(&conn))
             };
-            if configured {
+            let since = last.map(|t| t.elapsed());
+            let due = since.is_none_or(|d| d >= every) || (waiting && !failed);
+            if configured && due {
+                last = Some(Instant::now());
+                failed = false;
                 if let Err(e) = sync(&app).await {
                     let msg = e.to_string();
                     if msg != "klog_busy" {
+                        failed = true;
                         let state = app.state::<AppState>();
                         let _ = db::set_setting(&state.db(), "klogError", &msg);
                     }
                 }
                 let _ = app.emit("klog-synced", ());
             }
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
         }
     });
 }
