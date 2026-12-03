@@ -110,12 +110,20 @@ pub async fn sync(app: &AppHandle) -> Result<SyncResult> {
             state.db().execute("VACUUM INTO ?1", [copy.to_string_lossy()])?;
         }
     }
-    // -- Películas que llegan y aquí no están: su ficha, de TMDb.
+    // -- Películas que llegan y aquí no están: su ficha, de TMDb. Menos las que se quitaron aquí de Pendientes después.
     let missing: Vec<i64> = {
         let conn = state.db();
         let mut out = Vec::new();
         let wanted = changes.viewings.iter().filter(|v| !v.deleted).map(|v| v.tmdb);
-        for t in wanted.chain(changes.movies.iter().filter(|m| m.watchlist).map(|m| m.tmdb)) {
+        let mut listed = Vec::new();
+        for m in changes.movies.iter().filter(|m| m.watchlist) {
+            let gone: Option<String> =
+                conn.query_row("SELECT updated_at FROM sync_unlisted WHERE tmdb = ?1", [m.tmdb], |r| r.get(0)).optional()?;
+            if gone.is_none_or(|at| m.updated_at > at) {
+                listed.push(m.tmdb);
+            }
+        }
+        for t in wanted.chain(listed) {
             if !out.contains(&t) && item_of(&conn, t)?.is_none() {
                 out.push(t);
             }
@@ -294,7 +302,13 @@ async fn push(app: &AppHandle, http: &reqwest::Client, url: &str, key: &str) -> 
             .prepare("SELECT id, watchlist, watchlist_at, watchlist_updated_at FROM items WHERE watchlist_dirty = 1 AND tmdb_id IS NOT NULL")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        let count = rows.len() + tombs.len() + lists.len();
+        // -- Quitadas de Pendientes y borradas aquí (si la película ha vuelto, ya va con su propio estado).
+        conn.execute("DELETE FROM sync_unlisted WHERE tmdb IN (SELECT tmdb_id FROM items WHERE tmdb_id IS NOT NULL)", [])?;
+        let unlisted: Vec<(i64, String)> = conn
+            .prepare("SELECT tmdb, updated_at FROM sync_unlisted")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let count = rows.len() + tombs.len() + lists.len() + unlisted.len();
         if count == 0 {
             return Ok(0);
         }
@@ -312,12 +326,15 @@ async fn push(app: &AppHandle, http: &reqwest::Client, url: &str, key: &str) -> 
             }
             movies.push(entry);
         }
+        for (tmdb, at) in &unlisted {
+            movies.push(json!({ "tmdb": tmdb, "watchlist": false, "watchlistAt": null, "updatedAt": at }));
+        }
         let viewings: Vec<Value> = rows
             .iter()
             .map(|r| json!({ "uid": r.1, "tmdb": r.2, "day": r.3, "rating": r.4, "source": r.5, "updatedAt": r.6 }))
             .chain(tombs.iter().map(|t| json!({ "uid": t.0, "deleted": true, "updatedAt": t.1 })))
             .collect();
-        (json!({ "movies": movies, "viewings": viewings }), rows, tombs, lists, count)
+        (json!({ "movies": movies, "viewings": viewings }), rows, tombs, (lists, unlisted), count)
     };
     check(http.post(format!("{url}/sync/push")).bearer_auth(key).json(&body).timeout(Duration::from_secs(120)).send().await?).await?;
     // -- Solo lo que no ha vuelto a cambiar mientras se mandaba.
@@ -329,8 +346,11 @@ async fn push(app: &AppHandle, http: &reqwest::Client, url: &str, key: &str) -> 
     for t in &tombs {
         tx.execute("DELETE FROM sync_deleted WHERE uid = ?1 AND deleted_at = ?2", params![t.0, t.1])?;
     }
-    for l in &lists {
+    for l in &lists.0 {
         tx.execute("UPDATE items SET watchlist_dirty = 0 WHERE id = ?1 AND watchlist_updated_at = ?2", params![l.0, l.3])?;
+    }
+    for (tmdb, at) in &lists.1 {
+        tx.execute("DELETE FROM sync_unlisted WHERE tmdb = ?1 AND updated_at = ?2", params![tmdb, at])?;
     }
     tx.commit()?;
     Ok(count)
@@ -341,6 +361,7 @@ fn pending(conn: &Connection) -> bool {
     conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM history h JOIN items i ON i.id = h.item_id WHERE h.dirty = 1 AND i.tmdb_id IS NOT NULL)
              OR EXISTS (SELECT 1 FROM sync_deleted)
+             OR EXISTS (SELECT 1 FROM sync_unlisted)
              OR EXISTS (SELECT 1 FROM items WHERE watchlist_dirty = 1 AND tmdb_id IS NOT NULL)",
         [],
         |r| r.get(0),
@@ -442,6 +463,23 @@ mod tests {
         c.execute("DELETE FROM history WHERE uid = 'web-2'", []).unwrap();
         let marks: i64 = c.query_row("SELECT COUNT(*) FROM sync_deleted WHERE uid = 'web-2'", [], |r| r.get(0)).unwrap();
         assert_eq!(marks, 1);
+    }
+
+    #[test]
+    fn quitada_de_pendientes_y_borrada_se_avisa_y_no_vuelve() {
+        let c = conn();
+        c.execute("INSERT INTO items (id, tmdb_id, title, watchlist) VALUES (3, 30, 'Tres', 1)", []).unwrap();
+        // -- Como hace K-Movies al quitarla de Pendientes (sin archivos ni historial): la desmarca y la borra.
+        c.execute("UPDATE items SET watchlist = 0 WHERE id = 3", []).unwrap();
+        db::prune_orphans(&c).unwrap();
+        let at: String = c.query_row("SELECT updated_at FROM sync_unlisted WHERE tmdb = 30", [], |r| r.get(0)).unwrap();
+        assert!(at.starts_with("20"));
+        assert!(pending(&c));
+        // -- Lo de allí, más antiguo, no la vuelve a poner (ni a crear).
+        let old = RemoteMovie { tmdb: 30, watchlist: true, watchlist_at: None, updated_at: "2000-01-01T00:00:00.000Z".into() };
+        apply(&c, &Changes { rev: 1, movies: vec![old], viewings: vec![] }).unwrap();
+        let items: i64 = c.query_row("SELECT COUNT(*) FROM items WHERE tmdb_id = 30", [], |r| r.get(0)).unwrap();
+        assert_eq!(items, 0);
     }
 
     #[test]
