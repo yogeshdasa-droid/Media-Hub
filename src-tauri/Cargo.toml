@@ -1,6 +1,6 @@
 [package]
 name = "kmovies"
-version = "5.0.0"
+version = "5.1.0"
 description = "K-Movies — catálogo de películas"
 authors = ["Kobayashi82"]
 edition = "2024"
