@@ -1,7 +1,7 @@
 import { Check, Clapperboard, Play } from "lucide-react";
 import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { movieMenu, openMenu, play } from "../actions";
+import { movieMenu, openMenu, play, playLabel } from "../actions";
 import { fileUrl, type Item } from "../api";
 import { useNowPlaying } from "../hooks";
 import { useStore } from "../store";
@@ -73,7 +73,16 @@ export const PosterCard = memo(function PosterCard({ item, display, index }: { i
   const live = useNowPlaying(item.id);
   const position = live?.tracked ? live.position : item.position;
   const duration = live?.tracked ? live.duration : item.duration;
-  const progress = position && duration ? position / duration : 0;
+  const series = item.kind === "series";
+  // En una serie, la barra es lo visto de la serie.
+  const progress = series
+    ? item.episodeCount > 0
+      ? item.watchedEpisodes / item.episodeCount
+      : 0
+    : position && duration
+      ? position / duration
+      : 0;
+  const seriesDone = series && item.episodeCount > 0 && item.watchedEpisodes >= item.episodeCount;
   const open = (e: React.MouseEvent<HTMLButtonElement>) => {
     const poster = e.currentTarget.querySelector<HTMLElement>(".poster");
     heroTransition(poster, () => useStore.getState().select(item.id));
@@ -100,16 +109,22 @@ export const PosterCard = memo(function PosterCard({ item, display, index }: { i
             ))}
           </span>
         )}
-        {item.watchCount > 0 && (
-          <span className="watched-badge">
-            <Check size={13} strokeWidth={3} />
+        {series && item.watchedEpisodes > 0 && !seriesDone ? (
+          <span className="watched-badge episodes" title={t("series.progress", { watched: item.watchedEpisodes, total: item.episodeCount })}>
+            {item.watchedEpisodes}/{item.episodeCount}
           </span>
+        ) : (
+          (series ? seriesDone : item.watchCount > 0) && (
+            <span className="watched-badge">
+              <Check size={13} strokeWidth={3} />
+            </span>
+          )
         )}
         {item.fileCount > 0 && (
           // El círculo del centro reproduce (o trae su reproductor al frente); el resto del póster abre la ficha.
           <span
             className="play-hint"
-            title={live ? t("menu.goToPlayer") : t("detail.play")}
+            title={live ? t("menu.goToPlayer") : playLabel(item)}
             onClick={(e) => {
               e.stopPropagation();
               void play(item.id);
@@ -118,7 +133,7 @@ export const PosterCard = memo(function PosterCard({ item, display, index }: { i
             <Play size={22} fill="currentColor" strokeWidth={0} />
           </span>
         )}
-        {progress > 0.01 && !live?.watched && (
+        {progress > 0.01 && !seriesDone && !live?.watched && (
           <span className="progress">
             <span style={{ width: `${Math.min(progress, 1) * 100}%` }} />
           </span>
@@ -132,7 +147,14 @@ export const PosterCard = memo(function PosterCard({ item, display, index }: { i
             </span>
           )}
           {year}
-          {runtime}
+          {series && item.seasonCount ? (
+            <span className="card-year">
+              {year && "· "}
+              {t("series.seasons", { count: item.seasonCount })}
+            </span>
+          ) : (
+            runtime
+          )}
           {item.matched === 0 && <span className="unmatched-dot" />}
         </div>
       )}

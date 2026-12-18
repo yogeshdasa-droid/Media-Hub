@@ -15,6 +15,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/006_klog_sync.sql"),
     include_str!("../migrations/007_klog_unlisted.sql"),
     include_str!("../migrations/008_klog_identify.sql"),
+    include_str!("../migrations/009_series.sql"),
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -87,7 +88,8 @@ pub fn prune_orphans(conn: &Connection) -> Result<usize> {
     Ok(conn.execute(
         "DELETE FROM items WHERE watchlist = 0
            AND NOT EXISTS (SELECT 1 FROM files f WHERE f.item_id = items.id)
-           AND NOT EXISTS (SELECT 1 FROM history h WHERE h.item_id = items.id)",
+           AND NOT EXISTS (SELECT 1 FROM history h WHERE h.item_id = items.id)
+           AND NOT EXISTS (SELECT 1 FROM episode_watches w WHERE w.item_id = items.id)",
         [],
     )?)
 }
@@ -135,6 +137,22 @@ pub struct ItemSummary {
     pub playback_at: Option<String>,
     /// Tu nota (0,5–5): la del visionado más reciente que tenga.
     pub my_rating: Option<f64>,
+    /// Series: episodios en disco (sin especiales ni extras) y cuántos de ellos están vistos.
+    pub episode_count: i64,
+    pub watched_episodes: i64,
+    pub season_count: Option<i64>,
+    pub status: Option<String>,
+    /// Series: el episodio que toca ver (el que está a medias o el siguiente sin ver).
+    pub next_episode: Option<NextEpisode>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct NextEpisode {
+    pub file_id: i64,
+    pub season: i64,
+    pub episode: i64,
+    pub title: Option<String>,
 }
 
 fn json_col(r: &rusqlite::Row, idx: usize) -> rusqlite::Result<serde_json::Value> {
@@ -162,7 +180,14 @@ pub fn list_items(conn: &Connection, cache_dir: &Path) -> Result<Vec<ItemSummary
                 pb.position, pb.duration, pb.updated_at,
                 (SELECT h.rating FROM history h WHERE h.item_id = i.id AND h.rating IS NOT NULL
                  ORDER BY h.watched_at DESC, h.id DESC LIMIT 1),
-                NULLIF(i.frame, '')
+                NULLIF(i.frame, ''),
+                (SELECT COUNT(DISTINCT f.season * 10000 + f.episode) FROM files f
+                  WHERE f.item_id = i.id AND f.season > 0 AND f.episode IS NOT NULL),
+                (SELECT COUNT(*) FROM episode_watches w WHERE w.item_id = i.id AND w.season > 0 AND EXISTS (
+                    SELECT 1 FROM files f WHERE f.item_id = i.id AND f.season = w.season AND f.episode = w.episode)),
+                (SELECT COUNT(*) FROM episode_watches w WHERE w.item_id = i.id),
+                (SELECT MAX(w.watched_at) FROM episode_watches w WHERE w.item_id = i.id),
+                i.season_count, i.status
          FROM items i LEFT JOIN playback pb ON pb.item_id = i.id",
     )?;
     let cache = |name: Option<String>| name.map(|n| cache_dir.join(n).to_string_lossy().into_owned());
@@ -201,15 +226,186 @@ pub fn list_items(conn: &Connection, cache_dir: &Path) -> Result<Vec<ItemSummary
             playback_at: r.get(30)?,
             my_rating: r.get(31)?,
             frame: cache(r.get(32)?),
+            episode_count: r.get(33)?,
+            watched_episodes: r.get(34)?,
+            season_count: r.get(37)?,
+            status: r.get(38)?,
+            next_episode: None,
+        })
+        .map(|mut it: ItemSummary| {
+            // En series, "vista" es cualquier episodio visto.
+            if it.kind == "series" {
+                it.watch_count = r.get(35).unwrap_or(0);
+                it.last_watched = r.get(36).unwrap_or(None);
+            }
+            it
+        })
+    })?;
+    let mut items: Vec<ItemSummary> = rows.collect::<rusqlite::Result<_>>()?;
+    for it in items.iter_mut().filter(|i| i.kind == "series" && i.file_count > 0) {
+        it.next_episode = next_episode(conn, it.id)?;
+    }
+    Ok(items)
+}
+
+/// Un episodio de la ficha de una serie: lo de TMDb, su archivo (si lo tienes) y si está visto.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeRow {
+    pub season: i64,
+    pub episode: i64,
+    pub title: Option<String>,
+    pub overview: Option<String>,
+    pub air_date: Option<String>,
+    pub runtime: Option<i64>,
+    pub still_url: Option<String>,
+    pub rating: Option<f64>,
+    pub file_id: Option<i64>,
+    pub path: Option<String>,
+    pub size: Option<i64>,
+    pub watched_at: Option<String>,
+}
+
+/// Todos los episodios de una serie: los de TMDb y los que solo están en disco, por orden.
+pub fn episodes(conn: &Connection, item_id: i64) -> Result<Vec<EpisodeRow>> {
+    let mut stmt = conn.prepare(
+        "WITH keys AS (
+             SELECT season, episode FROM episodes WHERE item_id = ?1
+             UNION SELECT season, episode FROM files WHERE item_id = ?1 AND season IS NOT NULL AND episode IS NOT NULL
+         )
+         SELECT k.season, k.episode, e.title, e.overview, e.air_date, e.runtime, e.still_url, e.rating,
+                f.id, f.path, f.size, w.watched_at
+         FROM keys k
+         LEFT JOIN episodes e ON e.item_id = ?1 AND e.season = k.season AND e.episode = k.episode
+         LEFT JOIN files f ON f.id = (SELECT id FROM files g WHERE g.item_id = ?1 AND g.season = k.season
+                                         AND k.episode BETWEEN g.episode AND COALESCE(g.episode_end, g.episode)
+                                       ORDER BY g.size DESC LIMIT 1)
+         LEFT JOIN episode_watches w ON w.item_id = ?1 AND w.season = k.season AND w.episode = k.episode
+         ORDER BY k.season = 0, k.season, k.episode",
+    )?;
+    let rows = stmt.query_map([item_id], |r| {
+        Ok(EpisodeRow {
+            season: r.get(0)?,
+            episode: r.get(1)?,
+            title: r.get(2)?,
+            overview: r.get(3)?,
+            air_date: r.get(4)?,
+            runtime: r.get(5)?,
+            still_url: r.get(6)?,
+            rating: r.get(7)?,
+            file_id: r.get(8)?,
+            path: r.get(9)?,
+            size: r.get(10)?,
+            watched_at: r.get(11)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// El episodio que toca: el que está a medias; si no, el siguiente sin ver después del último
+/// visto; si no, el primero sin ver. Los especiales (temporada 0) no cuentan. `None` si está todo visto.
+pub fn next_episode(conn: &Connection, item_id: i64) -> Result<Option<NextEpisode>> {
+    let pick = |sql: &str| -> Result<Option<NextEpisode>> {
+        Ok(conn
+            .query_row(sql, [item_id], |r| {
+                Ok(NextEpisode { file_id: r.get(0)?, season: r.get(1)?, episode: r.get(2)?, title: r.get(3)? })
+            })
+            .optional()?)
+    };
+    let base = "SELECT f.id, f.season, f.episode, e.title FROM files f
+                LEFT JOIN episodes e ON e.item_id = f.item_id AND e.season = f.season AND e.episode = f.episode
+                WHERE f.item_id = ?1 AND f.episode IS NOT NULL";
+    if let Some(n) = pick(&format!("{base} AND f.id = (SELECT file_id FROM playback WHERE item_id = ?1)"))? {
+        return Ok(Some(n));
+    }
+    let unwatched = "AND f.season > 0 AND NOT EXISTS (SELECT 1 FROM episode_watches w WHERE w.item_id = f.item_id
+                     AND w.season = f.season AND w.episode = f.episode)";
+    let order = "ORDER BY f.season, f.episode, f.size DESC LIMIT 1";
+    let after_last = format!(
+        "{base} {unwatched} AND f.season * 10000 + f.episode >
+            (SELECT MAX(season * 10000 + episode) FROM episode_watches WHERE item_id = ?1 AND season > 0) {order}"
+    );
+    if let Some(n) = pick(&after_last)? {
+        return Ok(Some(n));
+    }
+    pick(&format!("{base} {unwatched} {order}"))
+}
+
+/// El episodio que sigue a ese archivo (visto o no), para encadenar episodios.
+pub fn episode_after(conn: &Connection, file_id: i64) -> Result<Option<i64>> {
+    let Some((item, season, _, last)) = file_episode(conn, file_id)? else { return Ok(None) };
+    // Los especiales no encadenan con la temporada 1.
+    Ok(conn
+        .query_row(
+            "SELECT id FROM files WHERE item_id = ?1 AND episode IS NOT NULL
+               AND ((season = ?2 AND episode > ?3) OR (?2 > 0 AND season > ?2))
+             ORDER BY season, episode, size DESC LIMIT 1",
+            params![item, season, last],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Temporada y episodios (de-a) de un archivo; `None` si no es un episodio.
+pub fn file_episode(conn: &Connection, file_id: i64) -> Result<Option<(i64, i64, i64, i64)>> {
+    Ok(conn
+        .query_row(
+            "SELECT item_id, season, episode, COALESCE(episode_end, episode) FROM files
+             WHERE id = ?1 AND item_id IS NOT NULL AND season IS NOT NULL AND episode IS NOT NULL",
+            [file_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?)
+}
+
+/// Marca o desmarca un episodio como visto.
+pub fn set_episode_watched(conn: &Connection, item_id: i64, season: i64, episode: i64, value: bool, source: &str) -> Result<()> {
+    if value {
+        conn.execute(
+            "INSERT OR IGNORE INTO episode_watches (item_id, season, episode, watched_at, source)
+             VALUES (?1, ?2, ?3, datetime('now'), ?4)",
+            params![item_id, season, episode, source],
+        )?;
+    } else {
+        conn.execute(
+            "DELETE FROM episode_watches WHERE item_id = ?1 AND season = ?2 AND episode = ?3",
+            params![item_id, season, episode],
+        )?;
+    }
+    Ok(())
+}
+
+/// Marca o desmarca una temporada entera (`Some`) o toda la serie (`None`): los episodios de TMDb ya
+/// emitidos y los que tengas en disco. Al marcar, se olvida el episodio a medias.
+pub fn set_series_watched(conn: &Connection, item_id: i64, season: Option<i64>, value: bool) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if value {
+        tx.execute(
+            "INSERT OR IGNORE INTO episode_watches (item_id, season, episode, watched_at, source)
+             SELECT ?1, season, episode, datetime('now'), 'manual' FROM (
+                 SELECT season, episode FROM episodes
+                  WHERE item_id = ?1 AND (air_date IS NULL OR air_date <= date('now'))
+                 UNION SELECT season, episode FROM files WHERE item_id = ?1 AND season IS NOT NULL AND episode IS NOT NULL)
+             WHERE (?2 IS NULL AND season > 0) OR season = ?2",
+            params![item_id, season],
+        )?;
+        tx.execute("DELETE FROM playback WHERE item_id = ?1", [item_id])?;
+    } else {
+        tx.execute(
+            "DELETE FROM episode_watches WHERE item_id = ?1 AND (?2 IS NULL OR season = ?2)",
+            params![item_id, season],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileInfo {
     pub id: i64,
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
     pub path: String,
     pub size: i64,
     pub has_subs: bool,
@@ -239,6 +435,8 @@ pub struct ItemDetail {
     pub trailer_key: Option<String>,
     pub files: Vec<FileInfo>,
     pub people: Vec<Person>,
+    /// Solo en series.
+    pub episodes: Vec<EpisodeRow>,
 }
 
 pub fn item_detail(conn: &Connection, id: i64) -> Result<ItemDetail> {
@@ -248,7 +446,8 @@ pub fn item_detail(conn: &Connection, id: i64) -> Result<ItemDetail> {
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
     )?;
     let mut stmt =
-        conn.prepare("SELECT id, path, size, has_subs, added_at FROM files WHERE item_id = ?1 ORDER BY size DESC")?;
+        conn.prepare("SELECT id, path, size, has_subs, added_at, season, episode FROM files WHERE item_id = ?1
+                      ORDER BY season IS NULL, season, episode, size DESC, path")?;
     let files = stmt
         .query_map([id], |r| {
             Ok(FileInfo {
@@ -257,6 +456,8 @@ pub fn item_detail(conn: &Connection, id: i64) -> Result<ItemDetail> {
                 size: r.get(2)?,
                 has_subs: r.get(3)?,
                 added_at: r.get(4)?,
+                season: r.get(5)?,
+                episode: r.get(6)?,
                 subs: Vec::new(),
             })
         })?
@@ -278,7 +479,9 @@ pub fn item_detail(conn: &Connection, id: i64) -> Result<ItemDetail> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(ItemDetail { overview, tagline, original_language, tmdb_votes, trailer_key, files, people })
+    let is_series: bool = conn.query_row("SELECT kind = 'series' FROM items WHERE id = ?1", [id], |r| r.get(0))?;
+    let episodes = if is_series { episodes(conn, id)? } else { Vec::new() };
+    Ok(ItemDetail { overview, tagline, original_language, tmdb_votes, trailer_key, files, people, episodes })
 }
 
 /// Una película de una persona, con su papel.
@@ -509,6 +712,40 @@ mod tests {
             start.elapsed(),
             json.len() / 1024
         );
+    }
+
+    #[test]
+    fn series_next_episode_and_watches() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute("INSERT INTO items (id, kind, title) VALUES (1, 'series', 'Plebs')", []).unwrap();
+        for (id, s, e) in [(10, 1, 1), (11, 1, 2), (12, 2, 1), (13, 0, 1)] {
+            conn.execute(
+                "INSERT INTO files (id, item_id, path, season, episode, added_at) VALUES (?1, 1, ?2, ?3, ?4, '2026-01-01')",
+                params![id, format!("G:/P/{id}.mkv"), s, e],
+            )
+            .unwrap();
+        }
+        conn.execute("INSERT INTO episodes (item_id, season, episode, title, air_date) VALUES (1, 2, 2, 'Futuro', '2999-01-01')", [])
+            .unwrap();
+        let next = |c: &Connection| next_episode(c, 1).unwrap().map(|n| n.file_id);
+        assert_eq!(next(&conn), Some(10));
+        set_episode_watched(&conn, 1, 1, 1, true, "manual").unwrap();
+        assert_eq!(next(&conn), Some(11));
+        // A medias manda.
+        save_position(&conn, 1, 12, 300.0, 1500.0).unwrap();
+        assert_eq!(next(&conn), Some(12));
+        conn.execute("DELETE FROM playback", []).unwrap();
+        assert_eq!(episode_after(&conn, 11).unwrap(), Some(12));
+        assert_eq!(episode_after(&conn, 13).unwrap(), None);
+        // Marcar la serie entera: no los especiales ni lo que aún no se ha emitido.
+        set_series_watched(&conn, 1, None, true).unwrap();
+        assert_eq!(next(&conn), None);
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM episode_watches", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(episodes(&conn, 1).unwrap().len(), 5);
+        set_series_watched(&conn, 1, Some(1), false).unwrap();
+        assert_eq!(next(&conn), Some(10));
     }
 
     fn rewatch_flags(conn: &Connection) -> Vec<(String, bool)> {

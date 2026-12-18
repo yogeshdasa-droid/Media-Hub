@@ -39,7 +39,34 @@ export interface Item {
   playbackAt: string | null;
   /** Tu nota (0,5–5): la del visionado más reciente que tenga. */
   myRating: number | null;
+  /** Series: episodios en disco (sin especiales) y cuántos de ellos están vistos. */
+  episodeCount: number;
+  watchedEpisodes: number;
+  seasonCount: number | null;
+  status: string | null;
+  /** Series: el episodio que toca ver (a medias o el siguiente sin ver). */
+  nextEpisode: { fileId: number; season: number; episode: number; title: string | null } | null;
 }
+
+/** Un episodio de una serie: lo de TMDb, su archivo (si lo tienes) y si está visto. */
+export interface Episode {
+  season: number;
+  episode: number;
+  title: string | null;
+  overview: string | null;
+  airDate: string | null;
+  runtime: number | null;
+  stillUrl: string | null;
+  rating: number | null;
+  fileId: number | null;
+  path: string | null;
+  size: number | null;
+  watchedAt: string | null;
+}
+
+/** "S01E03". */
+export const episodeCode = (season: number, episode: number) =>
+  `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
 
 /** Un visionado del historial. */
 export interface HistoryEntry {
@@ -104,8 +131,19 @@ export interface ItemDetail {
   tmdbVotes: number | null;
   trailerKey: string | null;
   /** `subs`: subtítulos externos junto al vídeo (rutas). */
-  files: { id: number; path: string; size: number; hasSubs: boolean; addedAt: string; subs: string[] }[];
+  files: {
+    id: number;
+    path: string;
+    size: number;
+    hasSubs: boolean;
+    addedAt: string;
+    subs: string[];
+    season: number | null;
+    episode: number | null;
+  }[];
   people: Person[];
+  /** Solo en series. */
+  episodes: Episode[];
 }
 
 export interface Library {
@@ -243,7 +281,7 @@ export const api = {
   klogSync: () => invoke<{ received: number; sent: number }>("klog_sync"),
   setSetting: (key: string, value: string) => invoke<void>("set_setting", { key, value }),
   listLibraries: () => invoke<Library[]>("list_libraries"),
-  addLibrary: (path: string) => invoke<void>("add_library", { path }),
+  addLibrary: (path: string, kind: "movies" | "series" = "movies") => invoke<void>("add_library", { path, kind }),
   removeLibrary: (id: number) => invoke<void>("remove_library", { id }),
   startScan: () => invoke<boolean>("start_scan"),
   refreshAll: () => invoke<boolean>("refresh_all"),
@@ -251,6 +289,9 @@ export const api = {
   getItem: (id: number) => invoke<ItemDetail>("get_item", { id }),
   setWatchlist: (id: number, value: boolean) => invoke<void>("set_watchlist", { id, value }),
   setWatched: (id: number, value: boolean) => invoke<void>("set_watched", { id, value }),
+  setEpisodeWatched: (id: number, season: number, episode: number, value: boolean) =>
+    invoke<void>("set_episode_watched", { id, season, episode, value }),
+  setSeasonWatched: (id: number, season: number, value: boolean) => invoke<void>("set_season_watched", { id, season, value }),
   validateTmdbKey: (key: string) => invoke<boolean>("validate_tmdb_key", { key }),
   detectPlayers: () => invoke<Player[]>("detect_players"),
   playItem: (id: number, opts: { fileId?: number; fromStart?: boolean } = {}) =>
@@ -294,9 +335,11 @@ export const api = {
   letterboxdExport: (path: string, onlyNew: boolean) => invoke<LetterboxdExport>("letterboxd_export", { path, onlyNew }),
   letterboxdImport: (path: string, watchlist: boolean) => invoke<LetterboxdImport>("letterboxd_import", { path, watchlist }),
   clearProgress: (id: number) => invoke<void>("clear_progress", { id }),
-  searchTmdb: (query: string, year: number | null) => invoke<Candidate[]>("search_tmdb", { query, year }),
+  searchTmdb: (query: string, year: number | null, kind: "movie" | "series" = "movie") =>
+    invoke<Candidate[]>("search_tmdb", { query, year, kind }),
   identifyItem: (id: number, tmdbId: number) => invoke<number>("identify_item", { id, tmdbId }),
-  addItem: (tmdbId: number, list: "pending" | "watched") => invoke<number>("add_item", { tmdbId, list }),
+  addItem: (tmdbId: number, list: "pending" | "watched", kind: "movie" | "series" = "movie") =>
+    invoke<number>("add_item", { tmdbId, list, kind }),
   refreshItem: (id: number) => invoke<void>("refresh_item", { id }),
   identifyFile: (fileId: number, tmdbId: number) => invoke<number>("identify_file", { fileId, tmdbId }),
   importFiles: (paths: string[], libraryId: number, conflict?: Conflict) =>

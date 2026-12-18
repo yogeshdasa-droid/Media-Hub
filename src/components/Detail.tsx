@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { deleteFile, deleteMovie, errorText, transferFile, unmarkWatched } from "../actions";
+import { deleteFile, deleteMovie, errorText, playLabel, transferFile, unmarkWatched } from "../actions";
 import { api, cachedTmdbImage, fileUrl, parseDbDate, type Item, type ItemDetail } from "../api";
 import { useNowPlaying, useWheelScrollX } from "../hooks";
 import { useStore } from "../store";
@@ -37,6 +37,7 @@ import {
 } from "../util";
 import { ItemHistory } from "./History";
 import { PosterImage } from "./PosterCard";
+import { SeriesEpisodes } from "./SeriesEpisodes";
 import { Stars } from "./Stars";
 
 /** Un icono por cada tipo de subtítulo externo (SRT, ASS…); al pasar el ratón, sus nombres. */
@@ -112,8 +113,16 @@ export function Detail({ item }: { item: Item }) {
     setRefreshing(false);
   };
 
+  const series = item.kind === "series";
   const identify = () =>
-    openDialog({ kind: "search", mode: "identify", itemId: item.id, query: item.title, year: item.matched === 0 ? item.year : null });
+    openDialog({
+      kind: "search",
+      mode: "identify",
+      itemId: item.id,
+      mediaKind: item.kind,
+      query: item.title,
+      year: item.matched === 0 ? item.year : null,
+    });
 
   const directors = detail?.people.filter((p) => p.role === "director") ?? [];
   const cast = detail?.people.filter((p) => p.role === "cast") ?? [];
@@ -121,7 +130,9 @@ export function Detail({ item }: { item: Item }) {
   useWheelScrollX(castRef, [cast.length > 0]);
   const backdrop = fileUrl(item.backdrop ?? item.frame);
   const released = parseDbDate(item.releaseDate);
-  const watched = item.watchCount > 0;
+  // Una serie está "vista" cuando lo está todo lo que tienes en disco.
+  const watched = series ? item.episodeCount > 0 && item.watchedEpisodes >= item.episodeCount : item.watchCount > 0;
+  const files = detail ? (series ? detail.files.filter((f) => f.episode == null) : detail.files) : [];
   const live = useNowPlaying(item.id);
   const position = live?.tracked ? live.position : item.position;
   const duration = live?.tracked ? live.duration : item.duration;
@@ -142,7 +153,7 @@ export function Detail({ item }: { item: Item }) {
         {item.matched === 0 && (
           <div className="detail-banner">
             <TriangleAlert size={18} />
-            <span>{t("detail.unmatched")}</span>
+            <span>{t(series ? "series.unmatched" : "detail.unmatched")}</span>
             <button className="btn small primary" onClick={identify}>
               {t("detail.identify")}
             </button>
@@ -160,6 +171,7 @@ export function Detail({ item }: { item: Item }) {
 
             <div className="detail-meta">
               {item.year && <span>{item.year}</span>}
+              {series && item.seasonCount != null && <span>{t("series.seasons", { count: item.seasonCount })}</span>}
               {item.runtime && <span>{formatRuntime(item.runtime)}</span>}
               {item.certification && <span className="cert">{item.certification}</span>}
               {item.genres.length > 0 && <span>{item.genres.join(", ")}</span>}
@@ -179,7 +191,7 @@ export function Detail({ item }: { item: Item }) {
                 </button>
               )}
               {item.tmdbRating != null && (
-                <button className="rating tmdb" onClick={() => item.tmdbId && void openUrl(`https://www.themoviedb.org/movie/${item.tmdbId}`)} title="TMDb">
+                <button className="rating tmdb" onClick={() => item.tmdbId && void openUrl(`https://www.themoviedb.org/${series ? "tv" : "movie"}/${item.tmdbId}`)} title="TMDb">
                   <span className="rating-source">TMDb</span>
                   <strong>{formatNumber(item.tmdbRating)}</strong>
                 </button>
@@ -210,10 +222,10 @@ export function Detail({ item }: { item: Item }) {
               {item.fileCount > 0 && !live && (
                 <button className="btn primary" onClick={() => play()}>
                   <Play size={18} fill="currentColor" strokeWidth={0} />
-                  {resumable ? t("detail.resumeAt", { time: formatClock(item.position) }) : t("detail.play")}
+                  {playLabel(item)}
                 </button>
               )}
-              {item.fileCount > 0 && resumable && (
+              {item.fileCount > 0 && resumable && !series && (
                 <button className="btn" onClick={() => play({ fromStart: true })}>
                   <RotateCcw size={18} />
                   {t("detail.fromStart")}
@@ -230,7 +242,7 @@ export function Detail({ item }: { item: Item }) {
                 onClick={() => void run(() => (watched ? unmarkWatched(item.id, item.watchCount) : api.setWatched(item.id, true)))}
               >
                 <Check size={18} />
-                {watched ? t("detail.watched") : t("detail.markWatched")}
+                {series ? (watched ? t("series.allWatched") : t("series.markAll")) : watched ? t("detail.watched") : t("detail.markWatched")}
               </button>
               <button className={item.watchlist ? "btn toggled" : "btn"} onClick={() => void run(() => api.setWatchlist(item.id, !item.watchlist))}>
                 {item.watchlist ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}
@@ -249,7 +261,7 @@ export function Detail({ item }: { item: Item }) {
                   <button
                     className="icon-btn danger"
                     onClick={() => void run(async () => (await deleteMovie(item)) && close())}
-                    title={t("detail.deleteMovieHint")}
+                    title={t(series ? "series.deleteSeries" : "detail.deleteMovieHint")}
                   >
                     <Trash2 size={18} />
                   </button>
@@ -258,7 +270,20 @@ export function Detail({ item }: { item: Item }) {
             </div>
             {error && <div className="detail-error">{error}</div>}
 
-            {item.fileCount > 0 && position != null && duration ? (
+            {series && item.episodeCount > 0 && (
+              <div className="detail-progress">
+                <span className="detail-progress-bar">
+                  <span style={{ width: `${Math.min(1, item.watchedEpisodes / item.episodeCount) * 100}%` }} />
+                </span>
+                <span className="detail-progress-text">
+                  {t("series.progress", { watched: item.watchedEpisodes, total: item.episodeCount })}
+                  {item.episodeCount > item.watchedEpisodes &&
+                    ` · ${t("series.episodesLeft", { count: item.episodeCount - item.watchedEpisodes })}`}
+                </span>
+              </div>
+            )}
+
+            {item.fileCount > 0 && position != null && duration && (!series || live || item.nextEpisode) ? (
               <div className="detail-progress">
                 <span className="detail-progress-bar">
                   <span style={{ width: `${Math.min(1, position / duration) * 100}%` }} />
@@ -279,7 +304,7 @@ export function Detail({ item }: { item: Item }) {
             <dl className="detail-facts">
               {directors.length > 0 && (
                 <>
-                  <dt>{t("detail.director", { count: directors.length })}</dt>
+                  <dt>{t(series ? "series.creator" : "detail.director", { count: directors.length })}</dt>
                   <dd>
                     {directors.map((d, i) => (
                       <span key={d.id}>
@@ -294,8 +319,14 @@ export function Detail({ item }: { item: Item }) {
               )}
               {released && (
                 <>
-                  <dt>{t("detail.released")}</dt>
+                  <dt>{t(series ? "series.firstAired" : "detail.released")}</dt>
                   <dd>{formatDate(released, { dateStyle: "long" })}</dd>
+                </>
+              )}
+              {series && item.status && (
+                <>
+                  <dt>{t("series.status")}</dt>
+                  <dd>{t(`series.status_${item.status}`, { defaultValue: item.status })}</dd>
                 </>
               )}
               {item.countries.length > 0 && (
@@ -310,7 +341,7 @@ export function Detail({ item }: { item: Item }) {
                   <dd>{item.languages.map((c) => displayName(c, "language")).join(", ")}</dd>
                 </>
               )}
-              {item.lastWatched && (
+              {item.lastWatched && !series && (
                 <>
                   <dt>{t("detail.lastWatched")}</dt>
                   <dd>
@@ -340,11 +371,13 @@ export function Detail({ item }: { item: Item }) {
           </section>
         )}
 
-        {detail && detail.files.length > 0 && (
+        {series && detail && <SeriesEpisodes item={item} episodes={detail.episodes} onError={(e) => setError(errorText(String(e)))} />}
+
+        {detail && files.length > 0 && (
           <section className="detail-section">
-            <h3>{t("detail.files")}</h3>
+            <h3>{t(series ? "series.extras" : "detail.files")}</h3>
             <ul className="file-list">
-              {detail.files.map((f) => (
+              {files.map((f) => (
                 <li key={f.id}>
                   <button className="file-path" onClick={() => void revealItemInDir(f.path)} title={f.path}>
                     <span className="file-name">{f.path.split(/[\\/]/).pop()}</span>
@@ -353,12 +386,12 @@ export function Detail({ item }: { item: Item }) {
                   <SubBadges paths={f.subs} />
                   <span className="file-meta">{formatSize(f.size)}</span>
                   <div className="file-actions">
-                    {detail.files.length > 1 && (
+                    {(series || detail.files.length > 1) && (
                       <button className="icon-btn small" onClick={() => play({ fileId: f.id })} disabled={!!live} title={t("detail.playFile")}>
                         <Play size={15} />
                       </button>
                     )}
-                    {detail.files.length > 1 && (
+                    {detail.files.length > 1 && !series && (
                       <button
                         className="icon-btn small"
                         onClick={() =>
@@ -394,7 +427,7 @@ export function Detail({ item }: { item: Item }) {
           </section>
         )}
 
-        <ItemHistory item={item} />
+        {!series && <ItemHistory item={item} />}
       </div>
     </div>
   );

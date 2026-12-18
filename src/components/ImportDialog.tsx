@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { FolderInput, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
@@ -7,7 +8,7 @@ import { useStore } from "../store";
 /** Con varias carpetas de biblioteca, elige a cuál se importan los archivos. */
 export function ImportDialog({ paths }: { paths: string[] }) {
   const { t } = useTranslation();
-  const libraries = useStore((s) => s.libraries);
+  const libraries = useStore(useShallow((s) => s.libraries.filter((l) => l.kind !== "series")));
   const close = () => useStore.getState().openDialog(null);
   const pick = async (id: number) => {
     close();

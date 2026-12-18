@@ -12,8 +12,12 @@ type SearchDialogProps = Extract<Dialog, { kind: "search" }>;
  * Búsqueda en TMDb. En modo `identify` corrige la película de un item; en `pending` y
  * `watched` añade una película que no está en disco a esa lista.
  */
-export function SearchDialog({ mode, itemId, fileId, query: initialQuery, year: initialYear }: SearchDialogProps) {
+export function SearchDialog({ mode, itemId, fileId, mediaKind: initialKind, query: initialQuery, year: initialYear }: SearchDialogProps) {
   const { t } = useTranslation();
+  // Al identificar, el tipo es el del item; al añadir a una lista se puede elegir (por defecto, el de la pestaña de antes).
+  const [kind, setKind] = useState<"movie" | "series">(
+    initialKind ?? (mode === "identify" && itemId != null ? (useStore.getState().items.find((i) => i.id === itemId)?.kind ?? "movie") : "movie"),
+  );
   const [query, setQuery] = useState(initialQuery);
   const [year, setYear] = useState(initialYear ? String(initialYear) : "");
   const [results, setResults] = useState<Candidate[] | null>(null);
@@ -27,9 +31,10 @@ export function SearchDialog({ mode, itemId, fileId, query: initialQuery, year: 
   // Qué tenemos ya de cada película de TMDb, para marcarlo en los resultados.
   const known = useMemo(() => {
     const map = new Map<number, { library: boolean; pending: boolean; watched: boolean }>();
-    for (const i of items) if (i.tmdbId) map.set(i.tmdbId, { library: i.fileCount > 0, pending: i.watchlist, watched: i.watchCount > 0 });
+    for (const i of items)
+      if (i.tmdbId && i.kind === kind) map.set(i.tmdbId, { library: i.fileCount > 0, pending: i.watchlist, watched: i.watchCount > 0 });
     return map;
-  }, [items]);
+  }, [items, kind]);
 
   useEffect(() => {
     inputRef.current?.select();
@@ -56,7 +61,7 @@ export function SearchDialog({ mode, itemId, fileId, query: initialQuery, year: 
       setError(null);
       try {
         const y = Number(year);
-        const r = await api.searchTmdb(q, year.length === 4 && y > 1870 ? y : null);
+        const r = await api.searchTmdb(q, year.length === 4 && y > 1870 ? y : null, kind);
         if (alive) setResults(r);
       } catch (e) {
         if (alive) setError(errorText(String(e)));
@@ -68,7 +73,7 @@ export function SearchDialog({ mode, itemId, fileId, query: initialQuery, year: 
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [query, year]);
+  }, [query, year, kind]);
 
   const choose = async (c: Candidate) => {
     setBusyId(c.id);
@@ -79,7 +84,7 @@ export function SearchDialog({ mode, itemId, fileId, query: initialQuery, year: 
           ? await api.identifyFile(fileId, c.id)
           : mode === "identify" && itemId != null
             ? await api.identifyItem(itemId, c.id)
-            : await api.addItem(c.id, mode === "watched" ? "watched" : "pending");
+            : await api.addItem(c.id, mode === "watched" ? "watched" : "pending", kind);
       await useStore.getState().refreshItems();
       close();
       useStore.getState().select(id);
@@ -121,6 +126,15 @@ export function SearchDialog({ mode, itemId, fileId, query: initialQuery, year: 
             inputMode="numeric"
           />
         </div>
+        {mode !== "identify" && (
+          <div className="segmented search-kind" role="tablist">
+            {(["movie", "series"] as const).map((k) => (
+              <button key={k} role="tab" aria-selected={kind === k} className={kind === k ? "active" : undefined} onClick={() => setKind(k)}>
+                {t(k === "movie" ? "series.searchMovie" : "series.searchSeries")}
+              </button>
+            ))}
+          </div>
+        )}
         <p className="hint search-hint">{t("search.hint")}</p>
         {error && <p className="hint error search-hint">{error}</p>}
 
@@ -141,7 +155,7 @@ export function SearchDialog({ mode, itemId, fileId, query: initialQuery, year: 
                   {c.overview && <p>{c.overview}</p>}
                   {k && (
                     <div className="result-tags">
-                      {k.library && <span>{t("views.library")}</span>}
+                      {k.library && <span>{t(kind === "series" ? "views.series" : "views.library")}</span>}
                       {k.pending && <span>{t("views.pending")}</span>}
                       {k.watched && <span>{t("views.watched")}</span>}
                     </div>

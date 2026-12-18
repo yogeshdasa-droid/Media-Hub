@@ -32,6 +32,8 @@ pub struct Candidate {
 }
 
 pub struct Details {
+    /// `movie` | `series`
+    pub kind: &'static str,
     pub tmdb_id: i64,
     pub imdb_id: Option<String>,
     pub title: String,
@@ -51,8 +53,34 @@ pub struct Details {
     pub trailer_key: Option<String>,
     pub poster_path: Option<String>,
     pub backdrop_path: Option<String>,
+    /// En series, los creadores.
     pub directors: Vec<PersonRef>,
     pub cast: Vec<PersonRef>,
+    /// Solo en series.
+    pub tv: Option<TvInfo>,
+}
+
+/// Lo propio de una serie: estado, temporadas y sus episodios.
+pub struct TvInfo {
+    pub status: Option<String>,
+    pub season_count: Option<i64>,
+    pub episode_total: Option<i64>,
+    /// Números de temporada que tiene en TMDb (0 = especiales).
+    pub seasons: Vec<i64>,
+    /// Se rellenan con `Tmdb::season` antes de guardar la ficha.
+    pub episodes: Vec<EpisodeInfo>,
+}
+
+/// Un episodio de TMDb.
+pub struct EpisodeInfo {
+    pub season: i64,
+    pub episode: i64,
+    pub title: Option<String>,
+    pub overview: Option<String>,
+    pub air_date: Option<String>,
+    pub runtime: Option<i64>,
+    pub still_path: Option<String>,
+    pub rating: Option<f64>,
 }
 
 /// Una película de la filmografía de una persona (de TMDb, la tengas o no).
@@ -211,6 +239,7 @@ impl Tmdb {
         };
 
         Ok(Details {
+            kind: "movie",
             tmdb_id: id,
             imdb_id: str_of(&v, "imdb_id"),
             original_title: str_of(&v, "original_title"),
@@ -233,7 +262,204 @@ impl Tmdb {
             backdrop_path: str_of(&v, "backdrop_path"),
             directors: crew.iter().filter(|p| p["job"] == "Director").map(|p| person(p, false)).collect(),
             cast: cast.iter().take(20).map(|p| person(p, true)).collect(),
+            tv: None,
         })
+    }
+
+    // -----------------------------------------------------------------------
+    // Series
+
+    pub async fn search_tv(&self, title: &str, year: Option<i32>, language: &str) -> Result<Vec<Candidate>> {
+        let year_s = year.map(|y| y.to_string());
+        let mut q = vec![("query", title), ("language", language), ("include_adult", "false")];
+        if let Some(y) = &year_s {
+            q.push(("first_air_date_year", y));
+        }
+        let mut res = self.get("/search/tv", &q).await?;
+        if year.is_some() && res["results"].as_array().is_none_or(|a| a.is_empty()) {
+            q.pop();
+            res = self.get("/search/tv", &q).await?;
+        }
+        Ok(res["results"].as_array().map(|a| a.iter().map(candidate_tv).collect()).unwrap_or_default())
+    }
+
+    pub async fn find_tv_by_imdb(&self, imdb_id: &str) -> Result<Option<i64>> {
+        let res = self.get(&format!("/find/{imdb_id}"), &[("external_source", "imdb_id")]).await?;
+        Ok(res["tv_results"].as_array().and_then(|a| a.first()).and_then(|m| m["id"].as_i64()))
+    }
+
+    pub async fn tv_candidate_by_id(&self, id: i64, language: &str) -> Result<Candidate> {
+        let v = self.get(&format!("/tv/{id}"), &[("language", language)]).await?;
+        Ok(candidate_tv(&v))
+    }
+
+    /// Ficha de una serie (sin los episodios: van aparte, por temporada, con `season`).
+    pub async fn tv_details(&self, id: i64, language: &str) -> Result<Details> {
+        let lang = language.split('-').next().unwrap_or("en");
+        let videos_lang = format!("{lang},en,null");
+        let v = self
+            .get(
+                &format!("/tv/{id}"),
+                &[
+                    ("language", language),
+                    ("append_to_response", "aggregate_credits,videos,content_ratings,external_ids,images"),
+                    ("include_video_language", &videos_lang),
+                    ("include_image_language", lang),
+                ],
+            )
+            .await?;
+        if v.get("id").is_none() {
+            return Err(anyhow!("tmdb: serie {id} no encontrada"));
+        }
+
+        let mut overview = str_of(&v, "overview");
+        let mut tagline = str_of(&v, "tagline");
+        let mut title = str_of(&v, "name");
+        let mut trailer_key = pick_trailer(&v["videos"]["results"], lang);
+        if lang != "en" && (overview.is_none() || title.is_none() || trailer_key.is_none()) {
+            if let Ok(en) = self.get(&format!("/tv/{id}"), &[("language", "en-US"), ("append_to_response", "videos")]).await {
+                overview = overview.or_else(|| str_of(&en, "overview"));
+                tagline = tagline.or_else(|| str_of(&en, "tagline"));
+                title = title.or_else(|| str_of(&en, "name"));
+                trailer_key = trailer_key.or_else(|| pick_trailer(&en["videos"]["results"], "en"));
+            }
+        }
+
+        let region = language.split('-').nth(1).unwrap_or("US");
+        let first_air = str_of(&v, "first_air_date");
+        let list = |key: &str, field: &str| -> Vec<String> {
+            v[key].as_array().map(|a| a.iter().filter_map(|x| str_of(x, field)).collect()).unwrap_or_default()
+        };
+        let creators = v["created_by"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|p| PersonRef {
+                        tmdb_id: p["id"].as_i64().unwrap_or_default(),
+                        name: str_of(p, "name").unwrap_or_default(),
+                        character: None,
+                        profile_path: str_of(p, "profile_path"),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Reparto de toda la serie (aggregate_credits): cada actor con su personaje principal.
+        let cast = v["aggregate_credits"]["cast"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .take(20)
+                    .map(|p| PersonRef {
+                        tmdb_id: p["id"].as_i64().unwrap_or_default(),
+                        name: str_of(p, "name").unwrap_or_default(),
+                        character: p["roles"].as_array().and_then(|r| r.first()).and_then(|r| str_of(r, "character")),
+                        profile_path: str_of(p, "profile_path"),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let runtime = v["episode_run_time"]
+            .as_array()
+            .and_then(|a| a.iter().filter_map(Value::as_i64).find(|r| *r > 0))
+            .or_else(|| v["last_episode_to_air"]["runtime"].as_i64().filter(|r| *r > 0));
+        let certification = v["content_ratings"]["results"].as_array().and_then(|results| {
+            let of = |c: &str| results.iter().find(|r| r["iso_3166_1"] == c).and_then(|r| str_of(r, "rating"));
+            of(region).or_else(|| of("US"))
+        });
+        let seasons = v["seasons"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|s| s["season_number"].as_i64()).collect())
+            .unwrap_or_default();
+        let countries = v["origin_country"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+
+        Ok(Details {
+            kind: "series",
+            tmdb_id: id,
+            imdb_id: v["external_ids"]["imdb_id"].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+            original_title: str_of(&v, "original_name"),
+            title: title.or_else(|| str_of(&v, "original_name")).unwrap_or_default(),
+            year: year_of(first_air.as_deref()),
+            release_date: first_air,
+            runtime,
+            overview,
+            tagline,
+            certification,
+            original_language: str_of(&v, "original_language"),
+            genres: list("genres", "name"),
+            countries,
+            languages: list("spoken_languages", "iso_639_1"),
+            rating: v["vote_average"].as_f64().filter(|r| *r > 0.0),
+            votes: v["vote_count"].as_i64(),
+            trailer_key,
+            poster_path: pick_poster(&v["images"]["posters"], lang).or_else(|| str_of(&v, "poster_path")),
+            backdrop_path: str_of(&v, "backdrop_path"),
+            directors: creators,
+            cast,
+            tv: Some(TvInfo {
+                status: str_of(&v, "status"),
+                season_count: v["number_of_seasons"].as_i64(),
+                episode_total: v["number_of_episodes"].as_i64(),
+                seasons,
+                episodes: Vec::new(),
+            }),
+        })
+    }
+
+    /// Episodios de una temporada en `language`. Los títulos y sinopsis que no estén traducidos
+    /// (vacíos, o el genérico "Episodio 3") se completan con los de inglés.
+    pub async fn season(&self, id: i64, season: i64, language: &str) -> Result<Vec<EpisodeInfo>> {
+        let v = self.get(&format!("/tv/{id}/season/{season}"), &[("language", language)]).await?;
+        let mut episodes: Vec<EpisodeInfo> =
+            v["episodes"].as_array().map(|a| a.iter().map(|e| episode_info(e, season)).collect()).unwrap_or_default();
+        let generic = |t: &Option<String>| t.as_deref().is_none_or(|t| GENERIC_EPISODE.is_match(t));
+        if !language.starts_with("en") && episodes.iter().any(|e| generic(&e.title) || e.overview.is_none()) {
+            if let Ok(en) = self.get(&format!("/tv/{id}/season/{season}"), &[("language", "en-US")]).await {
+                let en_eps = en["episodes"].as_array().cloned().unwrap_or_default();
+                for e in &mut episodes {
+                    let Some(other) = en_eps.iter().find(|x| x["episode_number"].as_i64() == Some(e.episode)) else { continue };
+                    if generic(&e.title) {
+                        if let Some(t) = str_of(other, "name").filter(|t| !GENERIC_EPISODE.is_match(t)) {
+                            e.title = Some(t);
+                        }
+                    }
+                    if e.overview.is_none() {
+                        e.overview = str_of(other, "overview");
+                    }
+                }
+            }
+        }
+        Ok(episodes)
+    }
+}
+
+static GENERIC_EPISODE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^(episod(e|io)|cap[ií]tulo|épisode|folge|episodio)\s*\d+$").unwrap());
+
+fn episode_info(e: &Value, season: i64) -> EpisodeInfo {
+    EpisodeInfo {
+        season,
+        episode: e["episode_number"].as_i64().unwrap_or_default(),
+        title: str_of(e, "name"),
+        overview: str_of(e, "overview"),
+        air_date: str_of(e, "air_date"),
+        runtime: e["runtime"].as_i64().filter(|r| *r > 0),
+        still_path: str_of(e, "still_path"),
+        rating: e["vote_average"].as_f64().filter(|r| *r > 0.0),
+    }
+}
+
+fn candidate_tv(m: &Value) -> Candidate {
+    Candidate {
+        id: m["id"].as_i64().unwrap_or_default(),
+        title: str_of(m, "name").unwrap_or_default(),
+        original_title: str_of(m, "original_name").unwrap_or_default(),
+        year: year_of(m["first_air_date"].as_str()),
+        popularity: m["popularity"].as_f64().unwrap_or_default(),
+        poster_path: str_of(m, "poster_path"),
+        overview: str_of(m, "overview").unwrap_or_default(),
     }
 }
 

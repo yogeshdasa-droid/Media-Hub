@@ -97,7 +97,7 @@ export default function App() {
     };
   }, []);
 
-  const showWelcome = view === "library" && !hasLibraries;
+  const showWelcome = (view === "library" || view === "series") && !hasLibraries;
   const addToList = () =>
     useStore.getState().openDialog({ kind: "search", mode: view === "watched" ? "watched" : "pending", query });
 
@@ -122,7 +122,7 @@ export default function App() {
                 <div className="empty">
                   <SearchX size={40} strokeWidth={1.5} />
                   <p>{t(`grid.empty_${view}`)}</p>
-                  {view !== "library" && (
+                  {(view === "pending" || view === "watched") && (
                     <button className="btn primary" onClick={addToList}>
                       <Plus size={18} />
                       {t(`toolbar.add_${view}`)}

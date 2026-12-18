@@ -50,7 +50,7 @@ fn flag(settings: &HashMap<String, String>, key: &str) -> bool {
 // Icono del área de notificación
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let (show, quit) = desktop(app).labels.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(("K-Movies".into(), "Salir".into()));
+    let (show, quit) = desktop(app).labels.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(("Series Hub".into(), "Salir".into()));
     Menu::with_items(
         app,
         &[
@@ -65,7 +65,7 @@ fn create_tray(app: &AppHandle) -> Result<()> {
     let icon = app.default_window_icon().cloned().ok_or_else(|| anyhow!("sin icono"))?;
     TrayIconBuilder::with_id(TRAY)
         .icon(icon)
-        .tooltip("K-Movies")
+        .tooltip("Series Hub")
         .menu(&menu(app)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id().as_ref() {
@@ -261,7 +261,7 @@ pub fn playback_ended(app: &AppHandle) {
 // Iniciar con Windows: valor en `HKCU\...\Run` (solo para este usuario, sin pedir administrador).
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_VALUE: &str = "K-Movies";
+const RUN_VALUE: &str = "Series Hub";
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()

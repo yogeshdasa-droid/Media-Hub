@@ -40,13 +40,20 @@ pub struct Walk {
     pub subs: BTreeSet<String>,
 }
 
-pub fn walk(root: &Path) -> Walk {
+/// Carpetas de extras: en una biblioteca de series sí se recorren (salen como "Extras" de la serie).
+const EXTRA_DIRS: &[&str] = &[
+    "extras", "featurettes", "trailers", "behind the scenes", "deleted scenes", "interviews", "shorts",
+];
+
+/// `series`: biblioteca de series (los extras de cada serie también cuentan).
+pub fn walk(root: &Path, series: bool) -> Walk {
     let mut videos = Vec::new();
     let mut all = HashSet::new();
     let mut subs = BTreeSet::new();
     let walker = WalkDir::new(root).follow_links(true).into_iter().filter_entry(|e| {
         let name = e.file_name().to_string_lossy().to_lowercase();
-        !(e.file_type().is_dir() && e.depth() > 0 && (SKIP_DIRS.contains(&name.as_str()) || name.starts_with('.')))
+        let skip = SKIP_DIRS.contains(&name.as_str()) && !(series && EXTRA_DIRS.contains(&name.as_str()));
+        !(e.file_type().is_dir() && e.depth() > 0 && (skip || name.starts_with('.')))
     });
     for entry in walker.filter_map(Result::ok) {
         if !entry.file_type().is_file() {
@@ -132,4 +139,28 @@ pub fn hints(video: &Path, root: &Path, walk: &Walk) -> Hints {
     }
 
     Hints { parsed, imdb_id, tmdb_id, has_subs }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Cómo quedaría una carpeta real de series: `SERIES_DIR=G:\\SERIES cargo test real_series -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_series_folder() {
+        let Some(dir) = std::env::var_os("SERIES_DIR") else { return };
+        let root = PathBuf::from(dir);
+        let w = walk(&root, true);
+        let mut groups: std::collections::BTreeMap<String, (usize, usize, BTreeSet<i32>)> = Default::default();
+        for v in &w.videos {
+            let e = parse::parse_episode_path(&v.path, &root);
+            let g = groups.entry(format!("{} ({:?})", e.title, e.year)).or_default();
+            if e.episode.is_some() { g.0 += 1 } else { g.1 += 1 }
+            if let Some(s) = e.season { g.2.insert(s); }
+        }
+        for (k, (eps, extras, seasons)) in groups {
+            println!("{k}: {eps} episodios, {extras} extras, temporadas {seasons:?}");
+        }
+    }
 }

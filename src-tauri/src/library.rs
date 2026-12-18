@@ -2,6 +2,7 @@
 //! También las acciones sueltas sobre fichas: identificar a mano, añadir y actualizar.
 
 use crate::tmdb::{self, Details, Tmdb};
+use crate::parse;
 use crate::{AppState, db, frames, imdb, scanner};
 use anyhow::{Result, anyhow};
 use futures::StreamExt;
@@ -94,7 +95,8 @@ pub async fn scan(app: AppHandle) -> Result<()> {
         }
         let walk = {
             let root = root.clone();
-            tauri::async_runtime::spawn_blocking(move || scanner::walk(&root)).await?
+            let series = lib.kind == "series";
+            tauri::async_runtime::spawn_blocking(move || scanner::walk(&root, series)).await?
         };
         sync_files(&state.db(), lib, &root, &walk)?;
     }
@@ -135,6 +137,26 @@ pub async fn scan(app: AppHandle) -> Result<()> {
             .await;
         if unauthorized.load(Ordering::Relaxed) {
             emit(&app, "error", 0, 0, Some("tmdb_unauthorized".into()));
+        }
+    }
+
+    // 2b. Series: se identifica cada serie una vez (no cada episodio).
+    let groups = series_to_match(&state.db(), !key.is_empty())?;
+    if !groups.is_empty() {
+        let total = groups.len();
+        let client = (!key.is_empty()).then(|| Tmdb::new(state.http.clone(), &key));
+        emit(&app, "matching", 0, total, None);
+        for (n, group) in groups.into_iter().enumerate() {
+            let title = group.title.clone();
+            if let Err(e) = match_series(&app, client.as_ref(), &language, group).await {
+                eprintln!("[scan] serie {title}: {e:#}");
+                if e.to_string() == "tmdb_unauthorized" {
+                    emit(&app, "error", 0, 0, Some("tmdb_unauthorized".into()));
+                    break;
+                }
+            }
+            emit(&app, "matching", n + 1, total, Some(title));
+            notifier.notify(false);
         }
     }
 
@@ -186,25 +208,25 @@ pub async fn refresh_all(app: AppHandle) -> Result<()> {
 
 /// Películas identificadas que hay que volver a descargar: todas o, con `not_in`, las que se
 /// descargaron en otro idioma.
-fn items_to_refresh(conn: &Connection, not_in: Option<&str>) -> Result<Vec<(i64, i64, String)>> {
+fn items_to_refresh(conn: &Connection, not_in: Option<&str>) -> Result<Vec<(i64, i64, String, String)>> {
     let mut stmt = conn.prepare(
-        "SELECT id, tmdb_id, title FROM items
+        "SELECT id, tmdb_id, title, kind FROM items
          WHERE tmdb_id IS NOT NULL AND (?1 IS NULL OR COALESCE(meta_language, '') != ?1)",
     )?;
-    Ok(stmt.query_map([not_in], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+    Ok(stmt.query_map([not_in], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Vuelve a descargar la ficha de esas películas (con el progreso en la esquina).
-async fn refresh_items(app: &AppHandle, client: &Tmdb, language: &str, items: Vec<(i64, i64, String)>, notifier: &Arc<ChangeNotifier>) {
+async fn refresh_items(app: &AppHandle, client: &Tmdb, language: &str, items: Vec<(i64, i64, String, String)>, notifier: &Arc<ChangeNotifier>) {
     let total = items.len();
     let done = Arc::new(AtomicUsize::new(0));
     emit(app, "refreshing", 0, total, None);
     futures::stream::iter(items)
-        .map(|(id, tmdb_id, title)| {
+        .map(|(id, tmdb_id, title, kind)| {
             let (app, client, language, done, notifier) =
                 (app.clone(), client.clone(), language.to_string(), done.clone(), notifier.clone());
             async move {
-                if let Err(e) = store_details(&app, &client, tmdb_id, &language, None, Some(id)).await {
+                if let Err(e) = store_details(&app, &client, &kind, tmdb_id, &language, None, Some(id)).await {
                     eprintln!("[refresh] {title}: {e:#}");
                 }
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -238,6 +260,20 @@ fn sync_files(conn: &Connection, lib: &db::Library, root: &Path, walk: &scanner:
                 if size != video.size as i64 || mtime != video.mtime {
                     tx.execute("UPDATE files SET size = ?2, mtime = ?3 WHERE id = ?1", params![id, video.size as i64, video.mtime])?;
                 }
+            }
+            None if lib.kind == "series" => {
+                let h = scanner::hints(&video.path, root, walk);
+                let e = parse::parse_episode_path(&video.path, root);
+                tx.execute(
+                    "INSERT INTO files (library_id, path, size, mtime, parsed_title, parsed_year, has_subs, season, episode,
+                                        episode_end, added_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                             CASE WHEN ?11 THEN datetime(?4, 'unixepoch') ELSE datetime('now') END)",
+                    params![
+                        lib.id, path, video.size as i64, video.mtime, e.title, e.year, h.has_subs, e.season, e.episode,
+                        e.episode_end, first_scan && video.mtime > 0
+                    ],
+                )?;
             }
             None => {
                 let h = scanner::hints(&video.path, root, walk);
@@ -275,8 +311,9 @@ struct PendingFile {
 fn files_to_match(conn: &Connection, with_key: bool) -> Result<Vec<PendingFile>> {
     let mut stmt = conn.prepare(
         "SELECT f.id, f.item_id, f.parsed_title, f.parsed_year, f.hint_imdb, f.hint_tmdb
-         FROM files f LEFT JOIN items i ON i.id = f.item_id
-         WHERE f.item_id IS NULL OR (?1 AND i.matched = 0 AND i.match_failed = 0)",
+         FROM files f LEFT JOIN items i ON i.id = f.item_id LEFT JOIN libraries l ON l.id = f.library_id
+         WHERE COALESCE(l.kind, 'movies') != 'series'
+           AND (f.item_id IS NULL OR (?1 AND i.matched = 0 AND i.match_failed = 0))",
     )?;
     let rows = stmt.query_map([with_key], |r| {
         Ok(PendingFile {
@@ -297,7 +334,7 @@ async fn match_file(app: &AppHandle, client: Option<&Tmdb>, language: &str, file
         // Sin clave de TMDb: la película aparece igualmente, con el título del archivo.
         if file.item_id.is_none() {
             let conn = state.db();
-            let item = insert_placeholder(&conn, &file.title, file.year, file.hint_imdb.as_deref())?;
+            let item = insert_placeholder(&conn, "movie", &file.title, file.year, file.hint_imdb.as_deref())?;
             conn.execute("UPDATE files SET item_id = ?2 WHERE id = ?1", params![file.id, item])?;
         }
         return Ok(());
@@ -319,7 +356,7 @@ async fn match_file(app: &AppHandle, client: Option<&Tmdb>, language: &str, file
         match file.item_id {
             Some(item) => conn.execute("UPDATE items SET match_failed = 1 WHERE id = ?1", [item])?,
             None => {
-                let item = insert_placeholder(&conn, &file.title, file.year, file.hint_imdb.as_deref())?;
+                let item = insert_placeholder(&conn, "movie", &file.title, file.year, file.hint_imdb.as_deref())?;
                 conn.execute("UPDATE items SET match_failed = 1 WHERE id = ?1", [item])?;
                 conn.execute("UPDATE files SET item_id = ?2 WHERE id = ?1", params![file.id, item])?
             }
@@ -349,15 +386,124 @@ async fn match_file(app: &AppHandle, client: Option<&Tmdb>, language: &str, file
             }
             item
         }
-        None => store_details(app, client, tmdb_id, language, file.item_id, None).await?,
+        None => store_details(app, client, "movie", tmdb_id, language, file.item_id, None).await?,
     };
     state.db().execute("UPDATE files SET item_id = ?2 WHERE id = ?1", params![file.id, item])?;
     Ok(())
 }
 
-fn insert_placeholder(conn: &Connection, title: &str, year: Option<i32>, imdb: Option<&str>) -> Result<i64> {
-    conn.execute("INSERT INTO items (title, year, imdb_id) VALUES (?1, ?2, ?3)", params![title, year, imdb])?;
+fn insert_placeholder(conn: &Connection, kind: &str, title: &str, year: Option<i32>, imdb: Option<&str>) -> Result<i64> {
+    conn.execute("INSERT INTO items (kind, title, year, imdb_id) VALUES (?1, ?2, ?3, ?4)", params![kind, title, year, imdb])?;
     Ok(conn.last_insert_rowid())
+}
+
+/// Los archivos de una serie sin identificar (los de la misma carpeta van juntos).
+pub struct SeriesGroup {
+    title: String,
+    year: Option<i32>,
+    files: Vec<i64>,
+    /// Ficha provisional que ya tenían (se reutiliza).
+    item_id: Option<i64>,
+}
+
+fn series_to_match(conn: &Connection, with_key: bool) -> Result<Vec<SeriesGroup>> {
+    let mut stmt = conn.prepare(
+        "SELECT f.id, f.item_id, COALESCE(f.parsed_title, ''), f.parsed_year
+         FROM files f JOIN libraries l ON l.id = f.library_id LEFT JOIN items i ON i.id = f.item_id
+         WHERE l.kind = 'series' AND (f.item_id IS NULL OR (?1 AND i.matched = 0 AND i.match_failed = 0))
+         ORDER BY f.path",
+    )?;
+    let rows = stmt.query_map([with_key], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i32>>(3)?))
+    })?;
+    let mut groups: Vec<SeriesGroup> = Vec::new();
+    for row in rows {
+        let (id, item, title, year) = row?;
+        let key = parse::normalize(&title);
+        match groups.iter_mut().find(|g| parse::normalize(&g.title) == key && g.year == year) {
+            Some(g) => {
+                g.files.push(id);
+                g.item_id = g.item_id.or(item);
+            }
+            None => groups.push(SeriesGroup { title, year, files: vec![id], item_id: item }),
+        }
+    }
+    Ok(groups)
+}
+
+fn assign_files(conn: &Connection, files: &[i64], item: i64) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    for f in files {
+        tx.execute("UPDATE files SET item_id = ?2 WHERE id = ?1", params![f, item])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Identifica una serie: si ya hay otro archivo suyo identificado (un episodio nuevo), va a esa
+/// ficha; si no, se busca en TMDb por el nombre de la carpeta.
+async fn match_series(app: &AppHandle, client: Option<&Tmdb>, language: &str, g: SeriesGroup) -> Result<()> {
+    let state = app.state::<AppState>();
+    let known: Option<i64> = state
+        .db()
+        .query_row(
+            "SELECT f.item_id FROM files f JOIN items i ON i.id = f.item_id
+             WHERE i.kind = 'series' AND f.parsed_title = ?1 COLLATE NOCASE AND f.parsed_year IS ?2
+               AND (i.matched > 0 OR ?3 OR i.match_failed = 1) LIMIT 1",
+            params![g.title, g.year, client.is_none()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(item) = known {
+        return assign_files(&state.db(), &g.files, item);
+    }
+    let placeholder = |failed: bool| -> Result<()> {
+        let conn = state.db();
+        let item = match g.item_id {
+            Some(id) => id,
+            None => insert_placeholder(&conn, "series", &g.title, g.year, None)?,
+        };
+        if failed {
+            conn.execute("UPDATE items SET match_failed = 1 WHERE id = ?1", [item])?;
+        }
+        assign_files(&conn, &g.files, item)
+    };
+    let Some(client) = client else { return placeholder(false) };
+    let candidates = client.search_tv(&g.title, g.year, language).await?;
+    let Some(tmdb_id) = tmdb::best_match(&candidates, &g.title, g.year) else { return placeholder(true) };
+    let existing: Option<i64> = state
+        .db()
+        .query_row("SELECT id FROM items WHERE kind = 'series' AND tmdb_id = ?1 AND matched > 0", [tmdb_id], |r| r.get(0))
+        .optional()?;
+    let item = match existing {
+        Some(id) => id,
+        None => store_details(app, client, "series", tmdb_id, language, g.item_id, None).await?,
+    };
+    assign_files(&state.db(), &g.files, item)
+}
+
+/// Ficha completa de TMDb; en series, con los episodios de todas sus temporadas.
+pub async fn fetch_details(client: &Tmdb, kind: &str, tmdb_id: i64, language: &str) -> Result<Details> {
+    if kind != "series" {
+        return client.details(tmdb_id, language).await;
+    }
+    let mut d = client.tv_details(tmdb_id, language).await?;
+    if let Some(tv) = d.tv.as_mut() {
+        let seasons = tv.seasons.clone();
+        let results = futures::future::join_all(seasons.iter().map(|s| client.season(tmdb_id, *s, language))).await;
+        for (season, r) in seasons.iter().zip(results) {
+            match r {
+                Ok(eps) => tv.episodes.extend(eps),
+                Err(e) => eprintln!("[tmdb] temporada {season} de {tmdb_id}: {e:#}"),
+            }
+        }
+    }
+    Ok(d)
+}
+
+/// Tipo de ficha de un item (`movie` | `series`).
+pub fn item_kind(conn: &Connection, item_id: i64) -> Result<String> {
+    Ok(conn.query_row("SELECT kind FROM items WHERE id = ?1", [item_id], |r| r.get(0))?)
 }
 
 /// Descarga la ficha de TMDb, la guarda y baja sus imágenes. Devuelve el id del item.
@@ -366,12 +512,13 @@ fn insert_placeholder(conn: &Connection, title: &str, year: Option<i32>, imdb: O
 async fn store_details(
     app: &AppHandle,
     client: &Tmdb,
+    kind: &str,
     tmdb_id: i64,
     language: &str,
     reuse: Option<i64>,
     keep_match: Option<i64>,
 ) -> Result<i64> {
-    let details = client.details(tmdb_id, language).await?;
+    let details = fetch_details(client, kind, tmdb_id, language).await?;
     let state = app.state::<AppState>();
     let item = upsert_details(&state.db(), &details, language, 1, keep_match.or(reuse))?;
     download_images(app, item, &details).await;
@@ -383,12 +530,12 @@ async fn store_details(
 pub fn upsert_details(conn: &Connection, d: &Details, language: &str, matched: i64, reuse: Option<i64>) -> Result<i64> {
     let tx = conn.unchecked_transaction()?;
     let by_tmdb: Option<i64> = tx
-        .query_row("SELECT id FROM items WHERE kind = 'movie' AND tmdb_id = ?1", [d.tmdb_id], |r| r.get(0))
+        .query_row("SELECT id FROM items WHERE kind = ?2 AND tmdb_id = ?1", params![d.tmdb_id, d.kind], |r| r.get(0))
         .optional()?;
     let id = match by_tmdb.or(reuse) {
         Some(id) => id,
         None => {
-            tx.execute("INSERT INTO items (title) VALUES (?1)", [&d.title])?;
+            tx.execute("INSERT INTO items (title, kind) VALUES (?1, ?2)", params![&d.title, d.kind])?;
             tx.last_insert_rowid()
         }
     };
@@ -406,14 +553,27 @@ pub fn upsert_details(conn: &Connection, d: &Details, language: &str, matched: i
             release_date = ?7, runtime = ?8, overview = ?9, tagline = ?10, certification = ?11,
             original_language = ?12, genres = ?13, countries = ?14, languages = ?15, tmdb_rating = ?16,
             tmdb_votes = ?17, trailer_key = ?18, poster_url = ?19, backdrop_url = ?20,
-            matched = MAX(matched, ?21), match_failed = 0, meta_language = ?22, updated_at = datetime('now')
+            matched = MAX(matched, ?21), match_failed = 0, meta_language = ?22, updated_at = datetime('now'),
+            kind = ?23, status = ?24, season_count = ?25, episode_total = ?26
          WHERE id = ?1",
         params![
             id, d.tmdb_id, d.imdb_id, d.title, d.original_title, d.year, d.release_date, d.runtime, d.overview,
             d.tagline, d.certification, d.original_language, json(&d.genres), json(&d.countries),
-            json(&d.languages), d.rating, d.votes, d.trailer_key, d.poster_path, d.backdrop_path, matched, language
+            json(&d.languages), d.rating, d.votes, d.trailer_key, d.poster_path, d.backdrop_path, matched, language,
+            d.kind, d.tv.as_ref().and_then(|t| t.status.clone()), d.tv.as_ref().and_then(|t| t.season_count),
+            d.tv.as_ref().and_then(|t| t.episode_total)
         ],
     )?;
+    if let Some(tv) = &d.tv {
+        tx.execute("DELETE FROM episodes WHERE item_id = ?1", [id])?;
+        for e in &tv.episodes {
+            tx.execute(
+                "INSERT OR REPLACE INTO episodes (item_id, season, episode, title, overview, air_date, runtime, still_url, rating)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![id, e.season, e.episode, e.title, e.overview, e.air_date, e.runtime, e.still_path, e.rating],
+            )?;
+        }
+    }
     tx.execute("DELETE FROM item_people WHERE item_id = ?1", [id])?;
     for (role, people) in [("director", &d.directors), ("cast", &d.cast)] {
         for (ord, p) in people.iter().enumerate() {
@@ -439,6 +599,7 @@ fn merge_items(conn: &Connection, from: i64, into: i64) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     tx.execute("UPDATE files SET item_id = ?2 WHERE item_id = ?1", [from, into])?;
     tx.execute("UPDATE history SET item_id = ?2 WHERE item_id = ?1", [from, into])?;
+    tx.execute("UPDATE OR IGNORE episode_watches SET item_id = ?2 WHERE item_id = ?1", [from, into])?;
     tx.execute(
         "INSERT OR IGNORE INTO playback (item_id, file_id, position, duration, updated_at)
          SELECT ?2, file_id, position, duration, updated_at FROM playback WHERE item_id = ?1",
@@ -459,14 +620,15 @@ fn merge_items(conn: &Connection, from: i64, into: i64) -> Result<()> {
 /// Devuelve el id con el que queda la película.
 pub async fn identify(app: &AppHandle, item_id: i64, tmdb_id: i64) -> Result<i64> {
     let (client, language) = client(app)?;
-    let details = client.details(tmdb_id, &language).await?;
+    let kind = item_kind(&app.state::<AppState>().db(), item_id)?;
+    let details = fetch_details(&client, &kind, tmdb_id, &language).await?;
     let state = app.state::<AppState>();
     let target = {
         let conn = state.db();
         let other: Option<i64> = conn
             .query_row(
-                "SELECT id FROM items WHERE kind = 'movie' AND tmdb_id = ?1 AND id != ?2",
-                params![tmdb_id, item_id],
+                "SELECT id FROM items WHERE kind = ?3 AND tmdb_id = ?1 AND id != ?2",
+                params![tmdb_id, item_id, kind],
                 |r| r.get(0),
             )
             .optional()?;
@@ -493,7 +655,7 @@ pub async fn identify_file(app: &AppHandle, file_id: i64, tmdb_id: i64) -> Resul
         [file_id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    if siblings <= 1 {
+    if siblings <= 1 || item_kind(&app.state::<AppState>().db(), item_id)? == "series" {
         return identify(app, item_id, tmdb_id).await;
     }
     let (client, language) = client(app)?;
@@ -525,25 +687,27 @@ pub async fn ensure_item(app: &AppHandle, client: &Tmdb, language: &str, tmdb_id
         .optional()?;
     Ok(match existing {
         Some(id) => (id, false),
-        None => (store_details(app, client, tmdb_id, language, None, None).await?, true),
+        None => (store_details(app, client, "movie", tmdb_id, language, None, None).await?, true),
     })
 }
 
 /// Añade una película que no está en disco, a Pendientes (`pending`) o a Vistas (`watched`).
-pub async fn add(app: &AppHandle, tmdb_id: i64, list: &str) -> Result<i64> {
+pub async fn add(app: &AppHandle, tmdb_id: i64, list: &str, kind: &str) -> Result<i64> {
     let (client, language) = client(app)?;
     let state = app.state::<AppState>();
     let existing: Option<i64> = state
         .db()
-        .query_row("SELECT id FROM items WHERE kind = 'movie' AND tmdb_id = ?1", [tmdb_id], |r| r.get(0))
+        .query_row("SELECT id FROM items WHERE kind = ?2 AND tmdb_id = ?1", params![tmdb_id, kind], |r| r.get(0))
         .optional()?;
     let item = match existing {
         Some(id) => id,
-        None => store_details(app, &client, tmdb_id, &language, None, None).await?,
+        None => store_details(app, &client, kind, tmdb_id, &language, None, None).await?,
     };
     {
         let conn = state.db();
-        if list == "watched" {
+        if list == "watched" && kind == "series" {
+            db::set_series_watched(&conn, item, None, true)?;
+        } else if list == "watched" {
             db::add_watch(&conn, item, None, "manual")?;
         } else {
             conn.execute("UPDATE items SET watchlist = 1, watchlist_at = datetime('now') WHERE id = ?1", [item])?;
@@ -567,7 +731,8 @@ pub async fn refresh(app: &AppHandle, item_id: i64) -> Result<()> {
         .db()
         .query_row("SELECT tmdb_id FROM items WHERE id = ?1", [item_id], |r| r.get(0))?;
     let tmdb_id = tmdb_id.ok_or_else(|| anyhow!("not_identified"))?;
-    store_details(app, &client, tmdb_id, &language, None, Some(item_id)).await?;
+    let kind = item_kind(&app.state::<AppState>().db(), item_id)?;
+    store_details(app, &client, &kind, tmdb_id, &language, None, Some(item_id)).await?;
     let imdb: Option<String> =
         app.state::<AppState>().db().query_row("SELECT imdb_id FROM items WHERE id = ?1", [item_id], |r| r.get(0))?;
     if let Some(imdb) = imdb {

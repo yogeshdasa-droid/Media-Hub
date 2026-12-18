@@ -4,12 +4,11 @@ import { Check, Eye, EyeOff, FolderPlus, Loader2, RefreshCw, Trash2, X } from "l
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { rescanWhenFree } from "../actions";
+import { rescanWhenFree, addLibraryFolder } from "../actions";
 import { api, parseDbDate, type Player } from "../api";
 import { available, setLanguage } from "../i18n";
 import { useStore } from "../store";
 import { formatDate } from "../util";
-import { KlogSettings } from "./KlogSettings";
 import { LetterboxdSettings } from "./LetterboxdSettings";
 import { PLAYER_LANGS, SubtitleSettings } from "./SubtitleSettings";
 
@@ -141,13 +140,7 @@ export function Settings() {
     return () => window.clearTimeout(id);
   }, [key]);
 
-  const addFolder = async () => {
-    const dir = await open({ directory: true, multiple: false, title: t("settings.addFolder") });
-    if (typeof dir !== "string") return;
-    await api.addLibrary(dir);
-    await refreshLibraries();
-    void api.startScan();
-  };
+  const addFolder = () => void addLibraryFolder();
 
   const removeFolder = async (id: number) => {
     await api.removeLibrary(id);
@@ -186,7 +179,7 @@ export function Settings() {
 
   // Secciones a la izquierda: al pulsar una se va a ella; al desplazarse se marca la que se ve.
   const bodyRef = useRef<HTMLDivElement>(null);
-  const sections = ["appearance", "window", "player", "libraries", "tmdb", "letterboxd", "klog", "about"];
+  const sections = ["appearance", "window", "player", "libraries", "tmdb", "letterboxd", "about"];
   const [active, setActive] = useState(sections[0]);
   // Mientras se desplaza por un clic en la lista, no se va marcando cada sección por la que pasa.
   const jumping = useRef(false);
@@ -357,6 +350,14 @@ export function Settings() {
                     />
                     {t("settings.playerFullscreen")}
                   </label>
+                  <label className="check settings-check">
+                    <input
+                      type="checkbox"
+                      checked={settings.autoNextEpisode !== "false"}
+                      onChange={(e) => setSetting("autoNextEpisode", String(e.target.checked))}
+                    />
+                    {t("settings.autoNextEpisode")}
+                  </label>
                   <SubtitleSettings />
                 </>
               )}
@@ -369,6 +370,8 @@ export function Settings() {
                     <div>
                       <div className="library-path">{l.path}</div>
                       <small>
+                        {t(l.kind === "series" ? "series.kindSeries" : "series.kindMovies")}
+                        {" · "}
                         {t("settings.filesCount", { count: l.fileCount })}
                         {l.lastScan && ` · ${t("settings.lastScan", { date: formatDate(parseDbDate(l.lastScan), { dateStyle: "short", timeStyle: "short" }) })}`}
                       </small>
@@ -447,13 +450,9 @@ export function Settings() {
               <LetterboxdSettings />
             </Section>
 
-            <Section id="klog" title="K-Log">
-              <KlogSettings />
-            </Section>
-
             <Section id="about" title={t("settings.about")}>
               <p className="hint">
-                K-Movies {info?.version} · {t("settings.dataFolder")}:{" "}
+                Series Hub {info?.version} · {t("settings.dataFolder")}:{" "}
                 <button className="link-btn inline path-link" onClick={() => void api.openFolder("data")}>
                   {info?.dataDir}
                 </button>

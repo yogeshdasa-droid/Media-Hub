@@ -1,6 +1,8 @@
 import type { Item } from "./api";
 
-export type View = "library" | "pending" | "watched";
+export type View = "library" | "series" | "pending" | "watched";
+
+export const VIEWS: View[] = ["library", "series", "pending", "watched"];
 
 export type SortKey =
   | "title"
@@ -96,7 +98,9 @@ export function fold(s: string): string {
 export function inView(item: Item, view: View): boolean {
   switch (view) {
     case "library":
-      return item.fileCount > 0;
+      return item.kind === "movie" && item.fileCount > 0;
+    case "series":
+      return item.kind === "series" && item.fileCount > 0;
     case "pending":
       return item.watchlist;
     case "watched":

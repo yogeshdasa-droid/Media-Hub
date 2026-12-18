@@ -78,6 +78,8 @@ pub struct Resolved {
     pub title: String,
     /// Ajuste `playerPath`: vacío (automático), `internal` o la ruta de un reproductor.
     player: Option<String>,
+    /// Abrir en pantalla completa (al encadenar el siguiente episodio, si el anterior lo estaba).
+    pub fullscreen: bool,
 }
 
 /// Por defecto continúa donde se quedó; `from_start` empieza de cero. Sin `file_id` usa el
@@ -90,7 +92,10 @@ fn resolve(app: &AppHandle, item_id: i64, file_id: Option<i64>, from_start: bool
             Ok((r.get(0)?, r.get(1)?))
         })
         .optional()?;
-    let wanted = file_id.or(resume.and_then(|r| r.0));
+    let series = library::item_kind(&conn, item_id)? == "series";
+    // En una serie, sin archivo elegido, el episodio que toca.
+    let next = if series && file_id.is_none() { db::next_episode(&conn, item_id)?.map(|n| n.file_id) } else { None };
+    let wanted = file_id.or(next).or(resume.and_then(|r| r.0));
     let chosen: Option<(i64, String)> = match wanted {
         Some(id) => conn
             .query_row("SELECT id, path FROM files WHERE id = ?1 AND item_id = ?2", [id, item_id], |r| {
@@ -107,15 +112,75 @@ fn resolve(app: &AppHandle, item_id: i64, file_id: Option<i64>, from_start: bool
     if !file.exists() {
         bail!("file_missing");
     }
+    let mut title: String = conn.query_row("SELECT title FROM items WHERE id = ?1", [item_id], |r| r.get(0))?;
+    let start = match resume {
+        _ if from_start => None,
+        // En una serie la posición es la de ese episodio.
+        Some((f, pos)) if series => (f == Some(file_id)).then_some(pos),
+        // La posición vale aunque se elija otra versión del archivo: es la misma película.
+        Some((_, pos)) => Some(pos),
+        None => None,
+    };
+    if series {
+        title = episode_title(&conn, &title, file_id)?;
+    }
     Ok(Resolved {
         item_id,
         file_id,
         file,
-        // La posición vale aunque se elija otra versión del archivo: es la misma película.
-        start: if from_start { None } else { resume.map(|r| r.1) },
-        title: conn.query_row("SELECT title FROM items WHERE id = ?1", [item_id], |r| r.get(0))?,
+        start,
+        title,
         player: db::setting(&conn, "playerPath")?.filter(|p| !p.is_empty()),
+        fullscreen: false,
     })
+}
+
+/// "Serie · S01E03 · Título del episodio".
+fn episode_title(conn: &rusqlite::Connection, series: &str, file_id: i64) -> Result<String> {
+    let Some((item, season, episode, _)) = db::file_episode(conn, file_id)? else {
+        // Un extra: el nombre del archivo.
+        let path: String = conn.query_row("SELECT path FROM files WHERE id = ?1", [file_id], |r| r.get(0))?;
+        let name = std::path::Path::new(&path).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        return Ok(format!("{series} · {name}"));
+    };
+    let name: Option<String> = conn
+        .query_row(
+            "SELECT title FROM episodes WHERE item_id = ?1 AND season = ?2 AND episode = ?3",
+            [item, season, episode],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(match name {
+        Some(n) => format!("{series} · S{season:02}E{episode:02} · {n}"),
+        None => format!("{series} · S{season:02}E{episode:02}"),
+    })
+}
+
+/// Al acabar un episodio en el reproductor integrado: abre el siguiente (ajuste `autoNextEpisode`,
+/// activado por defecto), en pantalla completa si el anterior lo estaba.
+pub fn play_next(app: &AppHandle, item_id: i64, file_id: i64, fullscreen: bool) {
+    let state = app.state::<AppState>();
+    let next = {
+        let conn = state.db();
+        if db::setting(&conn, "autoNextEpisode").ok().flatten().is_some_and(|v| v == "false") {
+            return;
+        }
+        db::episode_after(&conn, file_id).ok().flatten()
+    };
+    let Some(next) = next else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        let result = resolve(&app, item_id, Some(next), true).and_then(|mut r| {
+            r.fullscreen = fullscreen;
+            player::open(&app, r)
+        });
+        match result {
+            Ok(()) => tray::playback_started(&app),
+            Err(e) => eprintln!("[playback] siguiente episodio: {e:#}"),
+        }
+    });
 }
 
 /// Abre la película en el reproductor de los ajustes: el integrado (si está libmpv), VLC u otro.
@@ -223,7 +288,7 @@ impl Tracker {
         self.last = Some((position, duration));
         if !self.watched && position / duration >= self.threshold {
             self.watched = true;
-            mark_watched(&self.app, self.item_id);
+            mark_watched(&self.app, self.item_id, self.file_id);
         } else if !self.watched
             && position >= MIN_POSITION
             && (self.saved_at.elapsed() >= SAVE_EVERY || paused != self.paused)
@@ -245,7 +310,7 @@ impl Tracker {
     pub fn finish(self) {
         let app = &self.app;
         match self.last {
-            Some((pos, len)) if !self.watched && pos / len >= self.threshold => mark_watched(app, self.item_id),
+            Some((pos, len)) if !self.watched && pos / len >= self.threshold => mark_watched(app, self.item_id, self.file_id),
             Some((pos, len)) if !self.watched && pos >= MIN_POSITION => save(app, self.item_id, self.file_id, pos, len),
             None if self.started.elapsed() >= ASK_AFTER => {
                 let title = list(app).into_iter().find(|s| s.item_id == self.item_id).map(|s| s.title).unwrap_or_default();
@@ -273,8 +338,30 @@ fn save(app: &AppHandle, item_id: i64, file_id: i64, position: f64, duration: f6
     }
 }
 
-fn mark_watched(app: &AppHandle, item_id: i64) {
+fn mark_watched(app: &AppHandle, item_id: i64, file_id: i64) {
     let state = app.state::<AppState>();
+    // Un episodio: se marca ese episodio (o los dos de un episodio doble), no la serie.
+    let episode = db::file_episode(&state.db(), file_id).ok().flatten();
+    if let Some((item, season, from, to)) = episode {
+        let title = {
+            let conn = state.db();
+            for e in from..=to {
+                if let Err(err) = db::set_episode_watched(&conn, item, season, e, true, "player") {
+                    eprintln!("[playback] {err:#}");
+                }
+            }
+            let _ = conn.execute("DELETE FROM playback WHERE item_id = ?1", [item]);
+            let series: String = conn.query_row("SELECT title FROM items WHERE id = ?1", [item], |r| r.get(0)).unwrap_or_default();
+            episode_title(&conn, &series, file_id).unwrap_or(series)
+        };
+        library::notice(app, "markedWatched", title, Some(item_id), None);
+        let _ = app.emit("library-changed", ());
+        return;
+    }
+    // Un extra de una serie: no hay nada que marcar (el historial es solo de películas).
+    if library::item_kind(&state.db(), item_id).is_ok_and(|k| k == "series") {
+        return;
+    }
     let (title, entry) = {
         let conn = state.db();
         let entry = match db::add_watch(&conn, item_id, None, "player") {

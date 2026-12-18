@@ -1,7 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { BookmarkMinus, BookmarkPlus, Check, EyeOff, FolderOpen, Info, Play, RefreshCw, RotateCcw, SearchCheck, Trash2 } from "lucide-react";
-import { api, type Conflict, type Item } from "./api";
+import { api, episodeCode, type Conflict, type Item } from "./api";
 import i18n from "./i18n";
 import { useStore, type Choice, type MenuEntry } from "./store";
 import { formatClock, heroTransition } from "./util";
@@ -52,7 +52,9 @@ function reportError(e: unknown) {
 export async function importPaths(paths: string[], libraryId?: number) {
   const videos = paths.filter(isVideo);
   if (!videos.length) return;
-  const { libraries, openDialog, openSettings } = useStore.getState();
+  const { openDialog, openSettings } = useStore.getState();
+  // Importar copia vídeos sueltos: solo a carpetas de películas (en las de series irían a la raíz).
+  const libraries = useStore.getState().libraries.filter((l) => l.kind !== "series");
   if (!libraries.length) return openSettings(true);
   if (libraryId == null && libraries.length > 1) return openDialog({ kind: "import", paths: videos });
   const target = libraryId ?? libraries[0].id;
@@ -120,8 +122,34 @@ export async function askFinished(id: number, title: string) {
   if (answer === "yes") await api.setWatched(id, true);
 }
 
+/** Texto del botón de reproducir: "Continuar · 12:34", "Ver S01E03", "Continuar S01E03 · 12:34"… */
+export function playLabel(item: Item): string {
+  const t = i18n.t.bind(i18n);
+  const resumable = item.position != null && item.duration != null;
+  if (item.kind === "series") {
+    const next = item.nextEpisode;
+    if (!next) return t("series.restart");
+    const ep = episodeCode(next.season, next.episode);
+    return resumable ? t("series.resumeEp", { ep, time: formatClock(item.position) }) : t("series.playNext", { ep });
+  }
+  return resumable ? t("detail.resumeAt", { time: formatClock(item.position) }) : t("detail.play");
+}
+
 /** Quitar de Vistas borra todo su historial: si hay más de un visionado, se pregunta antes. */
 export async function unmarkWatched(id: number, count: number) {
+  const item = useStore.getState().items.find((i) => i.id === id);
+  if (item?.kind === "series") {
+    const answer = await askChoice({
+      title: i18n.t("series.unmarkTitle"),
+      message: i18n.t("series.unmarkMessage", { count, title: item.title }),
+      options: [
+        { value: "cancel", label: i18n.t("common.cancel") },
+        { value: "ok", label: i18n.t("history.unmark"), kind: "danger" },
+      ],
+    });
+    if (answer === "ok") await api.setWatched(id, false);
+    return;
+  }
   if (count > 1) {
     const answer = await askChoice({
       title: i18n.t("history.unmarkTitle"),
@@ -144,12 +172,13 @@ export function errorText(code: string | null): string {
 
 /** Borra la película: todos sus archivos y sus subtítulos externos van a la papelera. */
 export async function deleteMovie(item: Item): Promise<boolean> {
+  const series = item.kind === "series";
   const answer = await askChoice({
-    title: i18n.t("detail.deleteMovie"),
+    title: i18n.t(series ? "series.deleteSeries" : "detail.deleteMovie"),
     message: i18n.t("detail.deleteMovieConfirm", { title: item.title, count: item.fileCount }),
     options: [
       { value: "cancel", label: i18n.t("common.cancel") },
-      { value: "delete", label: i18n.t("detail.deleteMovie"), kind: "danger" },
+      { value: "delete", label: i18n.t(series ? "series.deleteSeries" : "detail.deleteMovie"), kind: "danger" },
     ],
   });
   if (answer !== "delete") return false;
@@ -182,11 +211,11 @@ export function movieMenu(item: Item): MenuEntry[] {
   const t = i18n.t.bind(i18n);
   const entries: (MenuEntry | false)[] = [
     onDisk && {
-      label: live ? t("menu.goToPlayer") : resumable ? t("detail.resumeAt", { time: formatClock(item.position) }) : t("detail.play"),
+      label: live ? t("menu.goToPlayer") : playLabel(item),
       icon: Play,
       action: () => (live?.window ? api.focusPlayer(item.id) : play(item.id)),
     },
-    onDisk && resumable && { label: t("detail.fromStart"), icon: RotateCcw, action: () => play(item.id, { fromStart: true }) },
+    onDisk && resumable && item.kind === "movie" && { label: t("detail.fromStart"), icon: RotateCcw, action: () => play(item.id, { fromStart: true }) },
     { label: t("menu.open"), icon: Info, action: () => select(item.id) },
     null,
     item.watchCount > 0
@@ -200,11 +229,12 @@ export function movieMenu(item: Item): MenuEntry[] {
     {
       label: t("menu.fixMatch"),
       icon: SearchCheck,
-      action: () => openDialog({ kind: "search", mode: "identify", itemId: item.id, query: item.title, year: item.matched === 0 ? item.year : null }),
+      action: () =>
+        openDialog({ kind: "search", mode: "identify", itemId: item.id, mediaKind: item.kind, query: item.title, year: item.matched === 0 ? item.year : null }),
     },
     item.tmdbId != null && { label: t("detail.refresh"), icon: RefreshCw, action: guarded(item.id, () => api.refreshItem(item.id)) },
     onDisk && null,
-    onDisk && { label: t("detail.deleteMovie"), icon: Trash2, danger: true, action: guarded(item.id, () => deleteMovie(item)) },
+    onDisk && { label: t(item.kind === "series" ? "series.deleteSeries" : "detail.deleteMovie"), icon: Trash2, danger: true, action: guarded(item.id, () => deleteMovie(item)) },
   ];
   return entries.filter((e): e is MenuEntry => e !== false);
 }
@@ -222,6 +252,29 @@ export function syncTray() {
 }
 
 let rescanTimer = 0;
+
+/** Añade una carpeta a la biblioteca: se pregunta si es de películas o de series, y se escanea. */
+export async function addLibraryFolder() {
+  const dir = await open({ directory: true, multiple: false, title: i18n.t("settings.addFolder") });
+  if (typeof dir !== "string") return;
+  // Si el nombre lo dice ("Series", "TV"…), Series va primero.
+  const looksSeries = /series|serie|tv|shows/i.test(dir.split(/[\\/]/).pop() ?? "");
+  const kind = await askChoice({
+    title: i18n.t("series.kindTitle"),
+    message: i18n.t("series.kindMessage", { path: dir }),
+    options: [
+      { value: "cancel", label: i18n.t("common.cancel") },
+      { value: "movies", label: i18n.t("series.kindMovies"), kind: looksSeries ? undefined : "primary" },
+      { value: "series", label: i18n.t("series.kindSeries"), kind: looksSeries ? "primary" : undefined },
+    ],
+  });
+  if (kind !== "movies" && kind !== "series") return;
+  await api.addLibrary(dir, kind);
+  const { refreshLibraries, setView } = useStore.getState();
+  await refreshLibraries();
+  setView(kind === "series" ? "series" : "library");
+  void api.startScan();
+}
 
 /** Escanea en cuanto se pueda (si hay un escaneo o una importación en marcha, lo reintenta). Así se
  *  actualizan las fichas tras cambiar el idioma de la información. */

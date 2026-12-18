@@ -338,7 +338,7 @@ pub fn open(app: &AppHandle, r: Resolved) -> Result<()> {
         }),
         touched: AtomicBool::new(false),
         shown: AtomicBool::new(false),
-        fullscreen_on_start: settings.get("playerFullscreen").is_some_and(|v| v == "true"),
+        fullscreen_on_start: r.fullscreen || settings.get("playerFullscreen").is_some_and(|v| v == "true"),
     });
     sessions(app).insert(label.clone(), session.clone());
 
@@ -360,8 +360,8 @@ pub fn open(app: &AppHandle, r: Resolved) -> Result<()> {
     }
 
     let controls = media_controls(app, &r, hwnd, &session);
-    let tracker = Tracker::begin(app, &r, "K-Movies".into(), true, Some(label.clone()));
-    let context = Context { label, file_id: r.file_id, prefs: file_prefs, general, hwnd, controls };
+    let tracker = Tracker::begin(app, &r, "Series Hub".into(), true, Some(label.clone()));
+    let context = Context { label, item_id: r.item_id, file_id: r.file_id, prefs: file_prefs, general, hwnd, controls };
     let app = app.clone();
     std::thread::spawn(move || event_loop(app, mpv, session, tracker, context));
     Ok(())
@@ -410,6 +410,7 @@ fn reveal(app: &AppHandle, label: &str, session: &Session) {
 
 struct Context {
     label: String,
+    item_id: i64,
     file_id: i64,
     /// Lo que se eligió la última vez para este archivo.
     prefs: Option<db::FilePrefs>,
@@ -473,10 +474,13 @@ fn event_loop(app: AppHandle, mpv: Arc<Mpv>, session: Arc<Session>, mut tracker:
     let mut emitted = Instant::now();
     let mut tracked = Instant::now();
     let mut last_tracks = serde_json::Value::Null;
+    // Ha llegado al final del archivo (no se ha cerrado a mano): en series, sigue el próximo episodio.
+    let mut reached_end = false;
     loop {
         match mpv.wait_event(0.25) {
             Some(Event::Shutdown) => break,
             Some(Event::EndFile { reason, error }) => {
+                reached_end = reason == 0;
                 if reason == 4 {
                     eprintln!("[player] end-file error {error}");
                     let title = session.with_state(|s| s.title.clone());
@@ -568,6 +572,9 @@ fn event_loop(app: AppHandle, mpv: Arc<Mpv>, session: Arc<Session>, mut tracker:
     sessions(&app).remove(label);
     // Al final: si era la última película, K-Movies vuelve a enseñarse (si se escondió al reproducir).
     tracker.finish();
+    if reached_end {
+        crate::playback::play_next(&app, ctx.item_id, ctx.file_id, s.fullscreen);
+    }
 }
 
 /// El volumen se recuerda para la próxima película. Lo demás que se cambie durante la película

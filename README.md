@@ -1,3 +1,23 @@
+# 📺 Series Hub
+
+> **Series Hub** es una versión de [K-Movies](https://github.com/Kobayashi82/K-Movies) (de Kobayashi82) con soporte para **series**. Todo el mérito de la base es de su autor. Es una app aparte (`SeriesHub.exe`, datos en
+> `%LOCALAPPDATA%\serieshub`), así que no toca la biblioteca de K-Movies; la primera vez copia de K-Movies la clave de
+> TMDb y las preferencias del reproductor. Sin sincronización con K-Log.
+>
+> - Al añadir una carpeta se elige si es de **películas** o de **series**. En una de series, cada subcarpeta es una serie
+>   (`Plebs S01-S05`, `The IT Crowd (2006)`…) y los episodios se reconocen por el nombre: `S01E02`, `s01e02`, `02E01`,
+>   `1x02`, `S01E01E02`, o `Season 2/03 - Título`. `Specials` / `S00` son los especiales; `Featurettes` y `Extras`
+>   salen como extras de la serie.
+> - Pestaña **Series**: póster con lo visto (`5/20`), y el círculo del centro pone el episodio que toca.
+> - Ficha de la serie: temporadas, episodios de TMDb (título, sinopsis, imagen, fecha), cuáles tienes en disco, marcar
+>   episodios o temporadas como vistos, y "Ver S01E03" / "Continuar S01E03".
+> - El reproductor integrado marca el episodio como visto al pasar del umbral y, al acabar, empieza el siguiente
+>   (se puede quitar en Ajustes → Reproductor).
+
+---
+
+*Lo que sigue es el README original de K-Movies.*
+
 <div align="center">
 
 # 🎬 K-Movies

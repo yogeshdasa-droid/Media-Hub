@@ -5,11 +5,9 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { openDetail, pickAndImport, play } from "../actions";
 import { api } from "../api";
-import { activeFilterCount, defaultDesc, SORT_KEYS, type SortKey, type View } from "../filters";
+import { activeFilterCount, defaultDesc, SORT_KEYS, VIEWS, type SortKey } from "../filters";
 import { useViewCounts, useVisibleItems } from "../hooks";
 import { GRID_MAX, GRID_MIN, useStore } from "../store";
-
-const VIEWS: View[] = ["library", "pending", "watched"];
 
 export const Toolbar = forwardRef<HTMLInputElement>(function Toolbar(_, searchRef) {
   const { t } = useTranslation();
@@ -24,10 +22,21 @@ export const Toolbar = forwardRef<HTMLInputElement>(function Toolbar(_, searchRe
       filterCount: activeFilterCount(s.filters),
       scanning: s.scan != null,
       hasLibraries: s.libraries.length > 0,
+      movieLibraries: s.libraries.some((l) => l.kind !== "series"),
+      seriesLibraries: s.libraries.some((l) => l.kind === "series"),
     })),
   );
   const actions = useStore.getState();
   const counts = useViewCounts();
+  // Películas y Series solo si hay carpetas de ese tipo (o algo en ellas); sin carpetas, Películas (bienvenida).
+  const views = VIEWS.filter(
+    (v) =>
+      v === s.view ||
+      (v === "library" && (s.movieLibraries || counts.library > 0 || !s.hasLibraries)) ||
+      (v === "series" && (s.seriesLibraries || counts.series > 0)) ||
+      v === "pending" ||
+      v === "watched",
+  );
   const visible = useVisibleItems();
 
   // Al azar entre lo que se ve: si está en disco se reproduce directamente; si no, se abre su ficha.
@@ -41,7 +50,7 @@ export const Toolbar = forwardRef<HTMLInputElement>(function Toolbar(_, searchRe
   return (
     <div className="toolbar">
       <nav className="tabs" role="tablist">
-        {VIEWS.map((v) => (
+        {views.map((v) => (
           <button
             key={v}
             role="tab"
@@ -123,7 +132,7 @@ export const Toolbar = forwardRef<HTMLInputElement>(function Toolbar(_, searchRe
       </label>
 
       <div className="toolbar-group">
-        {s.view === "library" ? (
+        {s.view === "series" ? null : s.view === "library" ? (
           <button className="icon-btn" onClick={() => void pickAndImport()} disabled={!s.hasLibraries} title={t("toolbar.import")}>
             <Download size={18} />
           </button>
@@ -144,7 +153,7 @@ export const Toolbar = forwardRef<HTMLInputElement>(function Toolbar(_, searchRe
           <SlidersHorizontal size={18} />
           {s.filterCount > 0 && <span className="badge">{s.filterCount}</span>}
         </button>
-        <button className="icon-btn" onClick={random} disabled={!visible.length} title={t("toolbar.random")}>
+        <button className="icon-btn" onClick={random} disabled={!visible.length} title={t(s.view === "series" ? "series.random" : "toolbar.random")}>
           <Shuffle size={18} />
         </button>
         <button

@@ -1,8 +1,7 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import { Check, FolderPlus, KeyRound } from "lucide-react";
 import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
-import { api } from "../api";
+import { addLibraryFolder } from "../actions";
 import { useStore } from "../store";
 import { Logo } from "./Logo";
 
@@ -11,13 +10,7 @@ export function Welcome() {
   const { t } = useTranslation();
   const hasKey = useStore((s) => !!s.settings.tmdbKey);
 
-  const addFolder = async () => {
-    const dir = await open({ directory: true, multiple: false, title: t("settings.addFolder") });
-    if (typeof dir !== "string") return;
-    await api.addLibrary(dir);
-    await useStore.getState().refreshLibraries();
-    void api.startScan();
-  };
+  const addFolder = addLibraryFolder;
 
   return (
     <motion.div className="welcome" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>

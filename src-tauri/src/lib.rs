@@ -108,10 +108,14 @@ fn list_libraries(state: State<AppState>) -> CmdResult<Vec<db::Library>> {
 }
 
 #[tauri::command]
-fn add_library(app: AppHandle, state: State<AppState>, path: String) -> CmdResult<()> {
+fn add_library(app: AppHandle, state: State<AppState>, path: String, kind: Option<String>) -> CmdResult<()> {
+    let kind = if kind.as_deref() == Some("series") { "series" } else { "movies" };
     state
         .db()
-        .execute("INSERT OR IGNORE INTO libraries (path) VALUES (?1)", [path.trim_end_matches(['\\', '/'])])
+        .execute(
+            "INSERT OR IGNORE INTO libraries (path, kind) VALUES (?1, ?2)",
+            [path.trim_end_matches(['\\', '/']), kind],
+        )
         .map_err(err)?;
     watch::refresh(&app);
     Ok(())
@@ -174,11 +178,42 @@ fn set_watchlist(app: AppHandle, state: State<AppState>, id: i64, value: bool) -
 #[tauri::command]
 fn set_watched(app: AppHandle, state: State<AppState>, id: i64, value: bool) -> CmdResult<()> {
     let conn = state.db();
-    if value {
+    if library::item_kind(&conn, id).map_err(err)? == "series" {
+        db::set_series_watched(&conn, id, None, value).map_err(err)?;
+    } else if value {
         db::add_watch(&conn, id, None, "manual").map_err(err)?;
     } else {
         conn.execute("DELETE FROM history WHERE item_id = ?1", [id]).map_err(err)?;
     }
+    db::prune_orphans(&conn).map_err(err)?;
+    let _ = app.emit("library-changed", ());
+    Ok(())
+}
+
+/// Marca o desmarca un episodio de una serie.
+#[tauri::command]
+fn set_episode_watched(app: AppHandle, state: State<AppState>, id: i64, season: i64, episode: i64, value: bool) -> CmdResult<()> {
+    let conn = state.db();
+    db::set_episode_watched(&conn, id, season, episode, value, "manual").map_err(err)?;
+    // Si era el que estaba a medias, ya no lo está.
+    if value {
+        conn.execute(
+            "DELETE FROM playback WHERE item_id = ?1 AND file_id IN
+               (SELECT id FROM files WHERE item_id = ?1 AND season = ?2 AND episode = ?3)",
+            rusqlite::params![id, season, episode],
+        )
+        .map_err(err)?;
+    }
+    db::prune_orphans(&conn).map_err(err)?;
+    let _ = app.emit("library-changed", ());
+    Ok(())
+}
+
+/// Marca o desmarca una temporada entera.
+#[tauri::command]
+fn set_season_watched(app: AppHandle, state: State<AppState>, id: i64, season: i64, value: bool) -> CmdResult<()> {
+    let conn = state.db();
+    db::set_series_watched(&conn, id, Some(season), value).map_err(err)?;
     db::prune_orphans(&conn).map_err(err)?;
     let _ = app.emit("library-changed", ());
     Ok(())
@@ -301,11 +336,24 @@ async fn validate_tmdb_key(state: State<'_, AppState>, key: String) -> CmdResult
 
 static IMDB_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\btt\d{7,9}\b").unwrap());
 static TMDB_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"themoviedb\.org/movie/(\d+)").unwrap());
+static TMDB_TV_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"themoviedb\.org/tv/(\d+)").unwrap());
 
 /// Busca en TMDb. También acepta un id de IMDb (`tt0133093`) o un enlace de TMDb o IMDb.
 #[tauri::command]
-async fn search_tmdb(app: AppHandle, query: String, year: Option<i32>) -> CmdResult<Vec<tmdb::Candidate>> {
+async fn search_tmdb(app: AppHandle, query: String, year: Option<i32>, kind: Option<String>) -> CmdResult<Vec<tmdb::Candidate>> {
     let (client, language) = library::client(&app).map_err(err)?;
+    if kind.as_deref() == Some("series") {
+        if let Some(m) = IMDB_ID.find(&query) {
+            return match client.find_tv_by_imdb(m.as_str()).await.map_err(err)? {
+                Some(id) => Ok(vec![client.tv_candidate_by_id(id, &language).await.map_err(err)?]),
+                None => Ok(vec![]),
+            };
+        }
+        if let Some(id) = TMDB_TV_URL.captures(&query).and_then(|c| c[1].parse().ok()) {
+            return Ok(vec![client.tv_candidate_by_id(id, &language).await.map_err(err)?]);
+        }
+        return client.search_tv(query.trim(), year, &language).await.map_err(err);
+    }
     if let Some(m) = IMDB_ID.find(&query) {
         return match client.find_by_imdb(m.as_str()).await.map_err(err)? {
             Some(id) => Ok(vec![client.candidate_by_id(id, &language).await.map_err(err)?]),
@@ -329,8 +377,9 @@ async fn identify_file(app: AppHandle, file_id: i64, tmdb_id: i64) -> CmdResult<
 }
 
 #[tauri::command]
-async fn add_item(app: AppHandle, tmdb_id: i64, list: String) -> CmdResult<i64> {
-    library::add(&app, tmdb_id, &list).await.map_err(err)
+async fn add_item(app: AppHandle, tmdb_id: i64, list: String, kind: Option<String>) -> CmdResult<i64> {
+    let kind = if kind.as_deref() == Some("series") { "series" } else { "movie" };
+    library::add(&app, tmdb_id, &list, kind).await.map_err(err)
 }
 
 #[tauri::command]
@@ -589,7 +638,7 @@ fn user_locales(state: State<AppState>) -> HashMap<String, serde_json::Value> {
 /// usándola en esta ejecución.
 fn move_old_data_dir() -> Option<PathBuf> {
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
-    let (old, new) = (local.join("com.kobayashi82.kmovies"), local.join("kmovies"));
+    let (old, new) = (local.join("com.serieshub.app"), local.join("serieshub"));
     if !old.is_dir() || new.exists() {
         return None;
     }
@@ -599,6 +648,30 @@ fn move_old_data_dir() -> Option<PathBuf> {
             eprintln!("[datos] no se pudo mover {} a {}: {e}", old.display(), new.display());
             Some(old)
         }
+    }
+}
+
+/// Primer arranque de Series Hub: copia de K-Movies (si está instalado) la clave de TMDb, los idiomas
+/// y las preferencias del reproductor y los subtítulos. No toca la base de datos de K-Movies.
+fn import_kmovies_settings(conn: &Connection) {
+    if db::setting(conn, "importedFromKmovies").ok().flatten().is_some() {
+        return;
+    }
+    let _ = db::set_setting(conn, "importedFromKmovies", "true");
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else { return };
+    let path = PathBuf::from(local).join("kmovies").join("kmovies.db");
+    if !path.is_file() {
+        return;
+    }
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let Ok(src) = Connection::open_with_flags(&path, flags) else { return };
+    let Ok(settings) = db::settings(&src) else { return };
+    const SKIP: &[&str] = &["mainWindow", "mainMaximized", "playerWindow", "sortKey", "sortDesc", "filters", "view", "filtersOpen"];
+    for (k, v) in settings {
+        if SKIP.contains(&k.as_str()) || k.starts_with("klog") || k.starts_with("letterboxd") {
+            continue;
+        }
+        let _ = db::set_setting(conn, &k, &v);
     }
 }
 
@@ -638,9 +711,10 @@ pub fn run() {
                 std::fs::create_dir_all(cache_dir.join(dir))?;
             }
             app.asset_protocol_scope().allow_directory(&cache_dir, true)?;
-            let conn = db::open(&data_dir.join("kmovies.db"))?;
+            let conn = db::open(&data_dir.join("serieshub.db"))?;
+            import_kmovies_settings(&conn);
             let http = reqwest::Client::builder()
-                .user_agent(concat!("K-Movies/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("SeriesHub/", env!("CARGO_PKG_VERSION")))
                 .timeout(std::time::Duration::from_secs(30))
                 .build()?;
             app.manage(AppState {
@@ -657,8 +731,6 @@ pub fn run() {
             });
             // Archivos nuevos o borrados en las carpetas de la biblioteca: se reescanea solo.
             watch::start(app.handle());
-            // Historial y Pendientes con K-Log (si está configurado en Ajustes).
-            klog::start(app.handle());
             // libmpv va dentro del ejecutable: se descomprime ya, en segundo plano, si hace falta.
             mpv::prepare(lib_dir);
             // Cerrar o minimizar al icono, recordar el tamaño y la posición, y cerrar las películas
@@ -684,6 +756,8 @@ pub fn run() {
             get_item,
             set_watchlist,
             set_watched,
+            set_episode_watched,
+            set_season_watched,
             list_history,
             add_history,
             set_history_date,

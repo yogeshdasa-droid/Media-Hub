@@ -1,24 +1,42 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Item, NowPlaying } from "./api";
-import { activeFilterCount, inView, matches, sortItems, type View } from "./filters";
+import { activeFilterCount, inView, matches, sortItems, VIEWS, type View } from "./filters";
 import { useStore } from "./store";
 
-/** Películas a medias que siguen en disco, de la última que se vio a la primera. */
+/** Una serie empezada: con un episodio a medias, o con algo visto y algo por ver. */
+export const seriesInProgress = (i: Item) =>
+  i.kind === "series" && i.nextEpisode != null && (i.position != null || i.watchedEpisodes > 0);
+
+/** Cuándo se vio por última vez (para ordenar "Seguir viendo"). */
+const lastActivity = (i: Item) => {
+  const a = i.playbackAt ?? "";
+  const b = i.lastWatched ?? "";
+  return a > b ? a : b;
+};
+
+/** Lo que está a medias en disco (películas o series, según la pestaña), de lo último visto a lo primero. */
 export function useContinueItems(): Item[] {
   const items = useStore((s) => s.items);
+  const view = useStore((s) => s.view);
   return useMemo(
     () =>
       items
-        .filter((i) => i.position != null && i.duration && i.fileCount > 0)
-        .sort((a, b) => (b.playbackAt ?? "").localeCompare(a.playbackAt ?? "")),
-    [items],
+        .filter((i) =>
+          view === "series"
+            ? seriesInProgress(i)
+            : i.kind === "movie" && i.position != null && i.duration && i.fileCount > 0,
+        )
+        .sort((a, b) => lastActivity(b).localeCompare(lastActivity(a))),
+    [items, view],
   );
 }
 
-/** ¿Se enseña "Seguir viendo"? Solo en Películas y sin buscar ni filtrar (ahí estorbaría). */
+/** ¿Se enseña "Seguir viendo"? Solo en Películas y Series y sin buscar ni filtrar (ahí estorbaría). */
 export function useShowContinue(): boolean {
-  return useStore((s) => s.view === "library" && !s.query.trim() && activeFilterCount(s.filters) === 0);
+  return useStore(
+    (s) => (s.view === "library" || s.view === "series") && !s.query.trim() && activeFilterCount(s.filters) === 0,
+  );
 }
 
 /** La sesión de reproducción en curso de esa película, si la hay. */
@@ -47,8 +65,8 @@ export function useVisibleItems(): Item[] {
 export function useViewCounts(): Record<View, number> {
   const items = useStore((s) => s.items);
   return useMemo(() => {
-    const counts: Record<View, number> = { library: 0, pending: 0, watched: 0 };
-    for (const i of items) for (const v of ["library", "pending", "watched"] as View[]) if (inView(i, v)) counts[v]++;
+    const counts: Record<View, number> = { library: 0, series: 0, pending: 0, watched: 0 };
+    for (const i of items) for (const v of VIEWS) if (inView(i, v)) counts[v]++;
     return counts;
   }, [items]);
 }

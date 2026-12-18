@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, Play, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { movieMenu, openMenu, play } from "../actions";
-import { api, fileUrl, type Item } from "../api";
+import { api, episodeCode, fileUrl, type Item } from "../api";
 import { useNowPlaying } from "../hooks";
 import { useStore } from "../store";
 import { formatRemaining, hueOf } from "../util";
@@ -13,7 +13,20 @@ function ContinueCard({ item }: { item: Item }) {
   const [loaded, setLoaded] = useState(false);
   const position = live?.position ?? item.position;
   const duration = live?.duration ?? item.duration;
-  const progress = position && duration ? Math.min(1, position / duration) : 0;
+  const next = item.kind === "series" ? item.nextEpisode : null;
+  // Una serie sin episodio a medias: la barra es lo visto de la serie.
+  const progress =
+    position && duration
+      ? Math.min(1, position / duration)
+      : next && item.episodeCount
+        ? item.watchedEpisodes / item.episodeCount
+        : 0;
+  const subtitle = live
+    ? t("continue.playingNow")
+    : next
+      ? `${episodeCode(next.season, next.episode)}${next.title ? ` · ${next.title}` : ""}` +
+        (item.position != null ? ` · ${t("continue.remaining", { time: formatRemaining(position, duration) })}` : "")
+      : t("continue.remaining", { time: formatRemaining(position, duration) });
   const image = fileUrl(item.backdrop ?? item.frame) ?? fileUrl(item.poster);
   return (
     <div className="continue-card" onContextMenu={(e) => openMenu(e, movieMenu(item))}>
@@ -26,7 +39,7 @@ function ContinueCard({ item }: { item: Item }) {
         <span className="continue-shade" />
         <span className="continue-text">
           <strong>{item.title}</strong>
-          <small>{live ? t("continue.playingNow") : t("continue.remaining", { time: formatRemaining(position, duration) })}</small>
+          <small>{subtitle}</small>
         </span>
         <span className="progress">
           <span style={{ width: `${progress * 100}%` }} />
@@ -37,9 +50,11 @@ function ContinueCard({ item }: { item: Item }) {
           <Play size={22} fill="currentColor" strokeWidth={0} />
         </button>
       )}
-      <button className="continue-remove icon-btn small" onClick={() => void api.clearProgress(item.id)} title={t("continue.remove")}>
-        <X size={14} />
-      </button>
+      {item.position != null && (
+        <button className="continue-remove icon-btn small" onClick={() => void api.clearProgress(item.id)} title={t("continue.remove")}>
+          <X size={14} />
+        </button>
+      )}
     </div>
   );
 }

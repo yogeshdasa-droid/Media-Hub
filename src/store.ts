@@ -9,7 +9,7 @@ import {
   type ScanProgress,
   type TransferInfo,
 } from "./api";
-import { emptyFilters, parseFilters, type Filters, type SortKey, type View, SORT_KEYS } from "./filters";
+import { emptyFilters, parseFilters, type Filters, type SortKey, type View, SORT_KEYS, VIEWS } from "./filters";
 
 export type ThemeSetting = "system" | "dark" | "light";
 
@@ -21,6 +21,8 @@ export type Dialog =
   | {
       kind: "search";
       mode: "identify" | "pending" | "watched";
+      /** Película o serie (al identificar, la del item). */
+      mediaKind?: "movie" | "series";
       itemId?: number;
       /** Identificar solo este archivo (no toda la ficha). */
       fileId?: number;
@@ -159,9 +161,9 @@ export const useStore = create<State>((set, get) => ({
       api.listLibraries(),
     ]);
     const sortKey = SORT_KEYS.includes(settings.sortKey as SortKey) ? (settings.sortKey as SortKey) : "added";
-    const view = (["library", "pending", "watched"] as View[]).includes(settings.view as View)
-      ? (settings.view as View)
-      : "library";
+    // Sin vista guardada: Series si solo hay carpetas de series.
+    const onlySeries = libraries.length > 0 && libraries.every((l) => l.kind === "series");
+    const view = VIEWS.includes(settings.view as View) ? (settings.view as View) : onlySeries ? "series" : "library";
     set({
       ready: true,
       info,
