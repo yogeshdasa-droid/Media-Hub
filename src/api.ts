@@ -161,7 +161,7 @@ export interface Player {
 }
 
 export interface ScanProgress {
-  phase: "scanning" | "matching" | "refreshing" | "frames" | "ratings" | "letterboxd" | "done" | "error";
+  phase: "scanning" | "matching" | "refreshing" | "frames" | "ratings" | "letterboxd" | "updating" | "done" | "error";
   current: number;
   total: number;
   message: string | null;
@@ -268,6 +268,15 @@ export interface LetterboxdImport {
   unmatched: string[];
 }
 
+/** Versión nueva en GitHub. */
+export interface Update {
+  version: string;
+  notes: string;
+  url: string;
+  size: number;
+  digest: string | null;
+}
+
 export interface AppInfo {
   version: string;
   dataDir: string;
@@ -354,6 +363,9 @@ export const api = {
   openFolder: (which: "data" | "locales") => invoke<void>("open_folder", { which }),
   /** Todas las películas de una persona en TMDb (no solo las tuyas). */
   personCredits: (tmdbId: number) => invoke<PersonCredit[]>("person_credits", { tmdbId }),
+  checkUpdate: () => invoke<Update | null>("check_update"),
+  /** Descarga e instala la actualización y reinicia la app. */
+  installUpdate: (update: Update) => invoke<void>("install_update", { update }),
   userLocales: () => invoke<Record<string, Record<string, unknown>>>("user_locales"),
 };
 

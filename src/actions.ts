@@ -276,6 +276,40 @@ export async function addLibraryFolder() {
   void api.startScan();
 }
 
+/** Busca una versión nueva en GitHub y, si la hay, pregunta si instalarla. `manual`: también avisa si no la hay. */
+export async function checkForUpdates(manual = false) {
+  let update;
+  try {
+    update = await api.checkUpdate();
+  } catch (e) {
+    if (manual) useStore.getState().pushNotice({ kind: "actionError", title: "", itemId: null, detail: String(e) });
+    return;
+  }
+  if (!update) {
+    if (manual)
+      await askChoice({
+        title: i18n.t("update.title"),
+        message: i18n.t("update.upToDate"),
+        options: [{ value: "ok", label: i18n.t("common.close"), kind: "primary" }],
+      });
+    return;
+  }
+  const answer = await askChoice({
+    title: i18n.t("update.available", { version: update.version }),
+    message: i18n.t("update.message", { version: update.version }),
+    options: [
+      { value: "later", label: i18n.t("update.later") },
+      { value: "install", label: i18n.t("update.install"), kind: "primary" },
+    ],
+  });
+  if (answer !== "install") return;
+  try {
+    await api.installUpdate(update);
+  } catch (e) {
+    useStore.getState().pushNotice({ kind: "actionError", title: "", itemId: null, detail: errorText(String(e)) });
+  }
+}
+
 /** Escanea en cuanto se pueda (si hay un escaneo o una importación en marcha, lo reintenta). Así se
  *  actualizan las fichas tras cambiar el idioma de la información. */
 export function rescanWhenFree(tries = 60) {

@@ -389,7 +389,8 @@
     "failed": "The scan failed",
     "refreshing": "Updating information",
     "letterboxd": "Importing from Letterboxd",
-    "frames": "Grabbing frames"
+    "frames": "Grabbing frames",
+    "updating": "Downloading update"
   },
   "format": {
     "hoursMinutes": "{{h}} h {{m}} min",
@@ -443,8 +444,9 @@
     "letterboxd_not_export": "That ZIP doesn't look like a Letterboxd export.",
     "busy": "Wait until the current task (scan or import) finishes.",
     "no_video": "There is no picture yet.",
-    "is_playing": "It's playing: close it before deleting it.",
-    "play_failed": "The file couldn't be opened."
+    "is_playing": "Something is playing: close it first.",
+    "play_failed": "The file couldn't be opened.",
+    "update_corrupt": "The update download is not valid. Try again later."
   },
   "conflict": {
     "title": "That name already exists",
@@ -504,5 +506,15 @@
     "unmarkMessage": "The {{count}} watched episodes of “{{title}}” will be cleared.",
     "random": "Random episode",
     "next": "Up next"
+  },
+  "update": {
+    "title": "Updates",
+    "check": "Check for updates",
+    "auto": "Check for updates when Series Hub starts",
+    "upToDate": "You have the latest version.",
+    "available": "Series Hub {{version}} available",
+    "message": "A new version of Series Hub ({{version}}) is available. It's downloaded from GitHub, installed and the app restarts (a few seconds).",
+    "later": "Later",
+    "install": "Update now"
   }
 }

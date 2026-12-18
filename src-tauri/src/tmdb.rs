@@ -563,6 +563,17 @@ fn pick_certification(results: &Value, region: &str) -> Option<String> {
     of(region).or_else(|| of("US"))
 }
 
+/// Un título dentro del otro, palabra por palabra y con al menos 2 palabras ("Moon Lovers Scarlet Heart
+/// Ryeo" contiene "Scarlet Heart Ryeo"): cuenta como bastante parecido, aunque no tanto como igual.
+fn contained(a: &str, b: &str) -> f64 {
+    let (wa, wb): (Vec<&str>, Vec<&str>) = (a.split(' ').collect(), b.split(' ').collect());
+    let (short, long) = if wa.len() <= wb.len() { (&wa, &wb) } else { (&wb, &wa) };
+    if short.len() < 2 || short.len() == long.len() {
+        return 0.0;
+    }
+    if long.windows(short.len()).any(|w| w == short.as_slice()) { 0.85 } else { 0.0 }
+}
+
 /// Elige el mejor candidato para un título y año. `None` si ninguno es suficientemente parecido.
 pub fn best_match(candidates: &[Candidate], title: &str, year: Option<i32>) -> Option<i64> {
     let wanted = normalize(title);
@@ -574,7 +585,9 @@ pub fn best_match(candidates: &[Candidate], title: &str, year: Option<i32>) -> O
         .iter()
         .map(|c| {
             let sim = strsim::jaro_winkler(&wanted, &normalize(&c.title))
-                .max(strsim::jaro_winkler(&wanted, &normalize(&c.original_title)));
+                .max(strsim::jaro_winkler(&wanted, &normalize(&c.original_title)))
+                .max(contained(&wanted, &normalize(&c.title)))
+                .max(contained(&wanted, &normalize(&c.original_title)));
             let year_score = match (year, c.year) {
                 (Some(a), Some(b)) if a == b => 0.25,
                 (Some(a), Some(b)) if (a - b).abs() == 1 => 0.15,
@@ -637,5 +650,9 @@ mod tests {
         assert_eq!(best_match(&cs, "Dune", Some(1984)), Some(1));
         assert_eq!(best_match(&cs, "Dune", None), Some(2));
         assert_eq!(best_match(&cs, "Something else", None), None);
+        let k = [c(66433, "Scarlet Heart: Ryeo", 2016, 14.0)];
+        assert_eq!(best_match(&k, "Moon Lovers Scarlet Heart Ryeo", None), Some(66433));
+        // Una sola palabra no basta.
+        assert_eq!(best_match(&[c(9, "Dune Drifter", 2020, 5.0)], "Drifter", None), None);
     }
 }

@@ -4,7 +4,7 @@ import { Check, Eye, EyeOff, FolderPlus, Loader2, RefreshCw, Trash2, X } from "l
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { rescanWhenFree, addLibraryFolder } from "../actions";
+import { rescanWhenFree, addLibraryFolder, checkForUpdates } from "../actions";
 import { api, parseDbDate, type Player } from "../api";
 import { available, setLanguage } from "../i18n";
 import { useStore } from "../store";
@@ -457,6 +457,18 @@ export function Settings() {
                   {info?.dataDir}
                 </button>
               </p>
+              <button className="btn" onClick={() => void checkForUpdates(true)}>
+                <RefreshCw size={18} />
+                {t("update.check")}
+              </button>
+              <label className="check settings-check">
+                <input
+                  type="checkbox"
+                  checked={settings.autoUpdate !== "false"}
+                  onChange={(e) => setSetting("autoUpdate", String(e.target.checked))}
+                />
+                {t("update.auto")}
+              </label>
               <p className="hint">{t("settings.attribution")}</p>
             </Section>
           </div>

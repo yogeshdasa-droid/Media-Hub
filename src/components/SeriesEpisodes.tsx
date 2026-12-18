@@ -36,11 +36,9 @@ export function SeriesEpisodes({ item, episodes, onError }: { item: Item; episod
 
   const list = episodes.filter((e) => e.season === season);
   const onDisk = list.filter((e) => e.fileId != null);
-  const seasonWatched = list.length > 0 && list.every((e) => e.watchedAt || (e.fileId == null && !aired(e)));
   const now = today();
-  function aired(e: Episode) {
-    return !e.airDate || e.airDate <= now;
-  }
+  const aired = (e: Episode) => !e.airDate || e.airDate <= now;
+  const seasonWatched = list.length > 0 && list.every((e) => e.watchedAt || (e.fileId == null && !aired(e)));
 
   const run = (action: () => Promise<unknown>) => void action().catch(onError);
 

@@ -753,6 +753,52 @@ mod tests {
         assert_eq!(next(&conn), Some(10));
     }
 
+    /// Con una copia de la base de datos real de Series Hub: `cargo test real_db -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_db_queries() {
+        let Some(local) = std::env::var_os("LOCALAPPDATA") else { return };
+        let src = std::path::PathBuf::from(local).join("serieshub").join("serieshub.db");
+        if !src.exists() {
+            return;
+        }
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("ATTACH DATABASE ?1 AS src", [format!("file:{}?mode=ro", src.to_string_lossy().replace('\\', "/"))]).unwrap();
+        conn.execute("VACUUM src INTO 'file:copy?mode=memory&cache=shared'", []).ok();
+        drop(conn);
+        // Copia en un archivo temporal (así la real no se toca).
+        let tmp = std::env::temp_dir().join(format!("serieshub-copy-{}.db", std::process::id()));
+        let c = Connection::open(&src.to_string_lossy().replace("serieshub.db", "serieshub.db")).unwrap();
+        c.execute("VACUUM INTO ?1", [tmp.to_string_lossy()]).unwrap();
+        drop(c);
+        let conn = Connection::open(&tmp).unwrap();
+        migrate(&conn).unwrap();
+        let items = list_items(&conn, Path::new("C:/cache")).unwrap();
+        let (movies, series): (Vec<_>, Vec<_>) = items.iter().partition(|i| i.kind == "movie");
+        println!("{} películas, {} series", movies.len(), series.len());
+        for i in &series {
+            let d = item_detail(&conn, i.id).unwrap();
+            let next = i.next_episode.as_ref().map(|n| format!("S{:02}E{:02}", n.season, n.episode));
+            println!(
+                "  {:<35} tmdb={:<7} matched={} archivos={:<3} eps_disco={:<3} vistos={:<3} tmdb_eps={:<3} extras={:<3} siguiente={:?}",
+                i.title,
+                i.tmdb_id.map(|t| t.to_string()).unwrap_or("-".into()),
+                i.matched,
+                i.file_count,
+                i.episode_count,
+                i.watched_episodes,
+                d.episodes.len(),
+                d.files.iter().filter(|f| f.episode.is_none()).count(),
+                next
+            );
+        }
+        for i in &movies {
+            item_detail(&conn, i.id).unwrap();
+        }
+        drop(conn);
+        let _ = std::fs::remove_file(tmp);
+    }
+
     fn rewatch_flags(conn: &Connection) -> Vec<(String, bool)> {
         history(conn, Some(1)).unwrap().into_iter().map(|e| (e.watched_at, e.rewatch)).collect()
     }

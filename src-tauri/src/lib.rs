@@ -16,6 +16,7 @@ mod smtc;
 mod tmdb;
 mod transfers;
 mod tray;
+mod updater;
 mod watch;
 
 use regex::Regex;
@@ -676,6 +677,27 @@ fn import_kmovies_settings(conn: &Connection) {
     }
 }
 
+/// ¿Hay una versión más nueva en GitHub?
+#[tauri::command]
+async fn check_update(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<updater::Update>> {
+    let current = app.package_info().version.to_string();
+    updater::check(&state.http, &current).await.map_err(err)
+}
+
+/// Descarga e instala la actualización y reinicia Series Hub (se cierran las películas abiertas,
+/// que guardan por dónde ibas).
+#[tauri::command]
+async fn install_update(app: AppHandle, state: State<'_, AppState>, update: updater::Update) -> CmdResult<()> {
+    if !playback::list(&app).is_empty() {
+        return Err("is_playing".into());
+    }
+    if let Err(e) = updater::install(&app, &state.http, &update).await {
+        library::emit(&app, "done", 0, 0, None);
+        return Err(err(e));
+    }
+    app.restart();
+}
+
 /// Una vez: si K-Movies está instalado y aquí aún no hay películas, se trae su biblioteca (así
 /// Series Hub sustituye a K-Movies sin perder lo visto, las notas ni Pendientes).
 fn import_kmovies_library(conn: &Connection, cache_dir: &Path) {
@@ -729,6 +751,7 @@ async fn klog_sync(app: AppHandle) -> CmdResult<klog::SyncResult> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let old_data_dir = move_old_data_dir();
+    updater::cleanup();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -848,6 +871,8 @@ pub fn run() {
             klog_sync,
             kmovies_importable,
             import_kmovies,
+            check_update,
+            install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

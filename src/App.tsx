@@ -3,7 +3,7 @@ import { Download, Plus, SearchX } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { askFinished, importPaths, syncTray } from "./actions";
+import { askFinished, checkForUpdates, importPaths, syncTray } from "./actions";
 import { api, onLibraryChanged, onNotice, onPlayback, onScanProgress, onTransfers } from "./api";
 import { ActiveFilters } from "./components/ActiveFilters";
 import { Backdrop } from "./components/Backdrop";
@@ -81,6 +81,10 @@ export default function App() {
     void api.mainReady();
     // Al abrir, se reescanea en segundo plano para recoger archivos nuevos o borrados.
     if (useStore.getState().libraries.length) void api.startScan();
+    // Versión nueva en GitHub (salvo que se haya desactivado en Ajustes), sin estorbar al arrancar.
+    const updateTimer = window.setTimeout(() => {
+      if (useStore.getState().settings.autoUpdate !== "false") void checkForUpdates(false);
+    }, 4000);
 
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
@@ -94,6 +98,7 @@ export default function App() {
     return () => {
       subs.forEach((s) => void s.then((f) => f()));
       window.removeEventListener("keydown", onKey);
+      window.clearTimeout(updateTimer);
     };
   }, []);
 
