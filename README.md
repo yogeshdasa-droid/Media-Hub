@@ -13,6 +13,21 @@
 >   episodios o temporadas como vistos, y "Ver S01E03" / "Continuar S01E03".
 > - El reproductor integrado marca el episodio como visto al pasar del umbral y, al acabar, empieza el siguiente
 >   (se puede quitar en Ajustes → Reproductor).
+> - Una sola app para todo: la primera vez importa también la biblioteca de K-Movies (películas, historial, progreso).
+> - **Actualizaciones** dentro de la app: comprueba las Releases de GitHub al abrir, verifica el SHA-256 y se reinicia
+>   con la versión nueva.
+> - **Subtítulos** de [OpenSubtitles](https://www.opensubtitles.com) (con tu propia clave gratuita): búsqueda por hash del
+>   archivo (coincidencia exacta) y por serie/temporada/episodio, descarga junto al vídeo (`Nombre.en.srt`, el
+>   reproductor lo carga solo). Avisa a los 50 días sin descargar, porque OpenSubtitles borra las claves a los 60.
+> - **Dónde verlo**: plataformas por país (suscripción, gratis, alquiler, compra), datos de JustWatch vía TMDb.
+> - **Episodios que faltan** por temporada (con filtro), fecha del próximo episodio, actualización cada 3 días de las
+>   series en emisión y aviso de episodios nuevos.
+> - **Listas de YouTube**: se vincula una lista oficial a una temporada (p. ej. los especiales) y cada vídeo se empareja
+>   con su episodio; se ven en el reproductor de YouTube de la app. No descarga nada.
+> - **Calendario de estrenos** de tus series y **estadísticas** (horas, episodios, películas, series terminadas,
+>   rachas, horas por mes, series más vistas).
+> - **Recomendaciones** de TMDb en cada ficha, con un clic para añadirlas a Pendientes.
+> - **Copia de seguridad** diaria de la base de datos (por defecto en `G:\Series Hub Backup`, se guardan 14).
 
 ---
 
