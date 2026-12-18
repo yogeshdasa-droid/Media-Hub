@@ -146,6 +146,19 @@ mod tests {
         assert!(!newer("", "5.1.0"));
     }
 
+    /// Contra la Release real de GitHub: `cargo test real_github -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_github_check() {
+        let http = reqwest::Client::builder().user_agent("SeriesHub-test").build().unwrap();
+        tauri::async_runtime::block_on(async {
+            let old = check(&http, "5.1.0").await.unwrap();
+            println!("desde 5.1.0: {old:?}");
+            assert!(old.is_some_and(|u| u.digest.is_some() && u.size > 1_000_000));
+            assert!(check(&http, "99.0.0").await.unwrap().is_none());
+        });
+    }
+
     #[test]
     fn replace_swaps_and_keeps_old() {
         let dir = std::env::temp_dir().join(format!("serieshub-upd-{}", std::process::id()));
