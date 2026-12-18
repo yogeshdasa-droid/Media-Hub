@@ -3,6 +3,7 @@ mod frames;
 mod images;
 mod imdb;
 mod klog;
+mod kmovies_import;
 mod letterboxd;
 mod library;
 mod mpv;
@@ -675,6 +676,45 @@ fn import_kmovies_settings(conn: &Connection) {
     }
 }
 
+/// Una vez: si K-Movies está instalado y aquí aún no hay películas, se trae su biblioteca (así
+/// Series Hub sustituye a K-Movies sin perder lo visto, las notas ni Pendientes).
+fn import_kmovies_library(conn: &Connection, cache_dir: &Path) {
+    if db::setting(conn, "kmoviesLibraryImported").ok().flatten().is_some() {
+        return;
+    }
+    let Some(source) = kmovies_import::source() else { return };
+    match kmovies_import::import(conn, &source, cache_dir) {
+        Ok(r) => eprintln!("[k-movies] importado: {r:?}"),
+        Err(e) => eprintln!("[k-movies] no importado: {e:#}"),
+    }
+    let _ = db::set_setting(conn, "kmoviesLibraryImported", "true");
+}
+
+/// ¿Se puede importar la biblioteca de K-Movies? (está instalado y aún no hay películas aquí)
+#[tauri::command]
+fn kmovies_importable(state: State<AppState>) -> bool {
+    let movies: i64 = state
+        .db()
+        .query_row("SELECT COUNT(*) FROM items WHERE kind = 'movie'", [], |r| r.get(0))
+        .unwrap_or(1);
+    movies == 0 && kmovies_import::source().is_some()
+}
+
+/// Trae la biblioteca de K-Movies (sin tocarla) y reescanea: así se comprueban los archivos y se
+/// bajan las imágenes que falten.
+#[tauri::command]
+fn import_kmovies(app: AppHandle, state: State<AppState>) -> CmdResult<kmovies_import::ImportResult> {
+    if state.scanning.load(Ordering::SeqCst) {
+        return Err("busy".into());
+    }
+    let source = kmovies_import::source().ok_or("kmovies_missing")?;
+    let result = kmovies_import::import(&state.db(), &source, &state.cache_dir).map_err(err)?;
+    watch::refresh(&app);
+    let _ = app.emit("library-changed", ());
+    spawn_scan(&app);
+    Ok(result)
+}
+
 #[tauri::command]
 async fn klog_test(state: State<'_, AppState>, url: String, key: String) -> CmdResult<()> {
     let http = state.http.clone();
@@ -713,6 +753,7 @@ pub fn run() {
             app.asset_protocol_scope().allow_directory(&cache_dir, true)?;
             let conn = db::open(&data_dir.join("serieshub.db"))?;
             import_kmovies_settings(&conn);
+            import_kmovies_library(&conn, &cache_dir);
             let http = reqwest::Client::builder()
                 .user_agent(concat!("SeriesHub/", env!("CARGO_PKG_VERSION")))
                 .timeout(std::time::Duration::from_secs(30))
@@ -805,6 +846,8 @@ pub fn run() {
             user_locales,
             klog_test,
             klog_sync,
+            kmovies_importable,
+            import_kmovies,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

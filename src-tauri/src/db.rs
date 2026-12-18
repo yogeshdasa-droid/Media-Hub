@@ -25,6 +25,11 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+#[cfg(test)]
+pub fn migrate_for_tests(conn: &Connection) {
+    migrate(conn).unwrap();
+}
+
 fn migrate(conn: &Connection) -> Result<()> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
