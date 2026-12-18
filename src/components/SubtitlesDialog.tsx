@@ -7,20 +7,18 @@ import { api, type SubResult } from "../api";
 import { useStore } from "../store";
 import { formatNumber } from "../util";
 
-/** Idiomas por defecto: el de los subtítulos del reproductor (o el de la interfaz) y el inglés. */
-export function defaultSubLanguages(settings: Record<string, string>, uiLanguage: string): string {
-  if (settings.subsSearchLanguages) return settings.subsSearchLanguages;
-  const first = settings.subLang && settings.subLang !== "none" ? settings.subLang : uiLanguage.split("-")[0];
-  return first === "en" ? "en" : `${first},en`;
+/** Idioma de búsqueda: inglés (lo que quiere el usuario), salvo que se haya cambiado en el propio diálogo. */
+export function defaultSubLanguages(settings: Record<string, string>, _uiLanguage?: string): string {
+  return settings.subsSearchLanguages || "en";
 }
 
 /** Busca subtítulos en OpenSubtitles para un archivo y descarga el elegido junto al vídeo. */
 export function SubtitlesDialog({ fileId, title }: { fileId: number; title: string }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const settings = useStore((s) => s.settings);
   const { openDialog, setSetting, openSettings } = useStore.getState();
   const close = () => openDialog(null);
-  const [languages, setLanguages] = useState(() => defaultSubLanguages(settings, i18n.language));
+  const [languages, setLanguages] = useState(() => defaultSubLanguages(settings));
   const [results, setResults] = useState<SubResult[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,7 +30,7 @@ export function SubtitlesDialog({ fileId, title }: { fileId: number; title: stri
     setError(null);
     try {
       setResults(await api.searchSubtitles(fileId, languages));
-      if (languages !== defaultSubLanguages(settings, i18n.language)) setSetting("subsSearchLanguages", languages);
+      if (languages.trim() && languages !== defaultSubLanguages(settings)) setSetting("subsSearchLanguages", languages.trim());
     } catch (e) {
       setError(String(e));
       setResults(null);
@@ -98,7 +96,7 @@ export function SubtitlesDialog({ fileId, title }: { fileId: number; title: stri
                   value={languages}
                   onChange={(e) => setLanguages(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && void search()}
-                  placeholder="es,en"
+                  placeholder="en"
                   spellCheck={false}
                   title={t("subs.languagesHint")}
                 />

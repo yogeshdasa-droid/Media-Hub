@@ -3526,3 +3526,12 @@ html.player-mode body {
   font-size: 9px;
   padding: 2px;
 }
+/* Las pestañas y los botones de la temporada, en filas separadas (con muchas temporadas no caben). */
+.seasons-head {
+  flex-direction: column;
+  align-items: stretch;
+}
+.seasons-actions {
+  margin-left: 0;
+  justify-content: flex-start;
+}

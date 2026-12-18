@@ -548,7 +548,7 @@
     "hi": "Sordos",
     "download": "Descargar junto al vídeo",
     "saved": "Guardado junto al vídeo: el reproductor lo carga solo.",
-    "languagesHint": "Idiomas separados por comas (es,en,fr…)",
+    "languagesHint": "Idiomas separados por comas (en, es, fr…)",
     "noKey": "Añade tu clave de OpenSubtitles en",
     "key": "Clave de la API",
     "keyHint": "Para buscar subtítulos hace falta una clave gratuita de OpenSubtitles:",

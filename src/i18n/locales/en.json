@@ -548,7 +548,7 @@
     "hi": "HI",
     "download": "Download next to the video",
     "saved": "Saved next to the video: the player loads it automatically.",
-    "languagesHint": "Comma-separated languages (en,es,fr…)",
+    "languagesHint": "Comma-separated languages (en, es, fr…)",
     "noKey": "Add your OpenSubtitles key in",
     "key": "API key",
     "keyHint": "Searching subtitles needs a free OpenSubtitles key:",
