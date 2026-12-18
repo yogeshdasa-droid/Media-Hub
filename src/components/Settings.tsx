@@ -10,6 +10,7 @@ import { available, setLanguage } from "../i18n";
 import { useStore } from "../store";
 import { formatDate } from "../util";
 import { LetterboxdSettings } from "./LetterboxdSettings";
+import { watchRegion } from "./WatchProviders";
 import { PLAYER_LANGS, SubtitleSettings } from "./SubtitleSettings";
 
 /** Idiomas preferidos del reproductor la primera vez: los de la interfaz, con subtítulos solo si hacen falta. */
@@ -179,7 +180,7 @@ export function Settings() {
 
   // Secciones a la izquierda: al pulsar una se va a ella; al desplazarse se marca la que se ve.
   const bodyRef = useRef<HTMLDivElement>(null);
-  const sections = ["appearance", "window", "player", "libraries", "tmdb", "letterboxd", "about"];
+  const sections = ["appearance", "window", "player", "libraries", "tmdb", "opensubtitles", "letterboxd", "about"];
   const [active, setActive] = useState(sections[0]);
   // Mientras se desplaza por un clic en la lista, no se va marcando cada sección por la que pasa.
   const jumping = useRef(false);
@@ -444,6 +445,39 @@ export function Settings() {
                 <RefreshCw size={16} className={busy ? "spin" : undefined} />
                 {t("settings.refreshAll")}
               </button>
+            </Section>
+
+            <Section id="opensubtitles" title={t("settings.nav_opensubtitles")}>
+              <p className="hint">
+                {t("subs.keyHint")}{" "}
+                <button className="link-btn inline" onClick={() => void openUrl("https://www.opensubtitles.com/consumers")}>
+                  opensubtitles.com/consumers
+                </button>
+              </p>
+              <label className="field">
+                <span>{t("subs.key")}</span>
+                <input
+                  type="password"
+                  defaultValue={settings.opensubtitlesKey ?? ""}
+                  onBlur={(e) => setSetting("opensubtitlesKey", e.target.value.trim())}
+                  spellCheck={false}
+                />
+              </label>
+              {settings.subtitlesLastDownload && (
+                <p className="hint">{t("subs.lastDownload", { date: formatDate(parseDbDate(settings.subtitlesLastDownload)) })}</p>
+              )}
+              <label className="field">
+                <span>{t("providers.region")}</span>
+                <input
+                  defaultValue={watchRegion(settings)}
+                  maxLength={2}
+                  onBlur={(e) => {
+                    const v = e.target.value.trim().toUpperCase();
+                    if (/^[A-Z]{2}$/.test(v)) setSetting("watchRegion", v);
+                  }}
+                  spellCheck={false}
+                />
+              </label>
             </Section>
 
             <Section id="letterboxd" title="Letterboxd">

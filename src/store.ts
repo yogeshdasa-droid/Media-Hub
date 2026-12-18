@@ -18,6 +18,7 @@ export type WatchedMode = "grid" | "history";
 
 /** Diálogos que se abren encima de todo. */
 export type Dialog =
+  | { kind: "subtitles"; fileId: number; title: string }
   | {
       kind: "search";
       mode: "identify" | "pending" | "watched";

@@ -16,6 +16,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/007_klog_unlisted.sql"),
     include_str!("../migrations/008_klog_identify.sql"),
     include_str!("../migrations/009_series.sql"),
+    include_str!("../migrations/010_episode_links.sql"),
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -149,6 +150,19 @@ pub struct ItemSummary {
     pub status: Option<String>,
     /// Series: el episodio que toca ver (el que está a medias o el siguiente sin ver).
     pub next_episode: Option<NextEpisode>,
+    /// Series: episodios ya emitidos (sin especiales) que no tienes en disco.
+    pub missing_episodes: i64,
+    /// Series: el próximo episodio que se va a emitir, si TMDb lo sabe (`AAAA-MM-DD`).
+    pub next_air: Option<NextAir>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct NextAir {
+    pub season: i64,
+    pub episode: i64,
+    pub air_date: String,
+    pub title: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -192,7 +206,11 @@ pub fn list_items(conn: &Connection, cache_dir: &Path) -> Result<Vec<ItemSummary
                     SELECT 1 FROM files f WHERE f.item_id = i.id AND f.season = w.season AND f.episode = w.episode)),
                 (SELECT COUNT(*) FROM episode_watches w WHERE w.item_id = i.id),
                 (SELECT MAX(w.watched_at) FROM episode_watches w WHERE w.item_id = i.id),
-                i.season_count, i.status
+                i.season_count, i.status,
+                (SELECT COUNT(*) FROM episodes e WHERE e.item_id = i.id AND e.season > 0
+                   AND e.air_date IS NOT NULL AND e.air_date <= date('now')
+                   AND NOT EXISTS (SELECT 1 FROM files f WHERE f.item_id = i.id AND f.season = e.season
+                                     AND e.episode BETWEEN f.episode AND COALESCE(f.episode_end, f.episode)))
          FROM items i LEFT JOIN playback pb ON pb.item_id = i.id",
     )?;
     let cache = |name: Option<String>| name.map(|n| cache_dir.join(n).to_string_lossy().into_owned());
@@ -236,6 +254,8 @@ pub fn list_items(conn: &Connection, cache_dir: &Path) -> Result<Vec<ItemSummary
             season_count: r.get(37)?,
             status: r.get(38)?,
             next_episode: None,
+            missing_episodes: r.get(39)?,
+            next_air: None,
         })
         .map(|mut it: ItemSummary| {
             // En series, "vista" es cualquier episodio visto.
@@ -249,6 +269,16 @@ pub fn list_items(conn: &Connection, cache_dir: &Path) -> Result<Vec<ItemSummary
     let mut items: Vec<ItemSummary> = rows.collect::<rusqlite::Result<_>>()?;
     for it in items.iter_mut().filter(|i| i.kind == "series" && i.file_count > 0) {
         it.next_episode = next_episode(conn, it.id)?;
+    }
+    for it in items.iter_mut().filter(|i| i.kind == "series") {
+        it.next_air = conn
+            .query_row(
+                "SELECT season, episode, air_date, title FROM episodes
+                 WHERE item_id = ?1 AND season > 0 AND air_date > date('now') ORDER BY air_date, season, episode LIMIT 1",
+                [it.id],
+                |r| Ok(NextAir { season: r.get(0)?, episode: r.get(1)?, air_date: r.get(2)?, title: r.get(3)? }),
+            )
+            .optional()?;
     }
     Ok(items)
 }
@@ -269,6 +299,8 @@ pub struct EpisodeRow {
     pub path: Option<String>,
     pub size: Option<i64>,
     pub watched_at: Option<String>,
+    /// Vídeo de YouTube vinculado (para verlo si no está en disco).
+    pub youtube: Option<String>,
 }
 
 /// Todos los episodios de una serie: los de TMDb y los que solo están en disco, por orden.
@@ -279,13 +311,14 @@ pub fn episodes(conn: &Connection, item_id: i64) -> Result<Vec<EpisodeRow>> {
              UNION SELECT season, episode FROM files WHERE item_id = ?1 AND season IS NOT NULL AND episode IS NOT NULL
          )
          SELECT k.season, k.episode, e.title, e.overview, e.air_date, e.runtime, e.still_url, e.rating,
-                f.id, f.path, f.size, w.watched_at
+                f.id, f.path, f.size, w.watched_at, y.youtube
          FROM keys k
          LEFT JOIN episodes e ON e.item_id = ?1 AND e.season = k.season AND e.episode = k.episode
          LEFT JOIN files f ON f.id = (SELECT id FROM files g WHERE g.item_id = ?1 AND g.season = k.season
                                          AND k.episode BETWEEN g.episode AND COALESCE(g.episode_end, g.episode)
                                        ORDER BY g.size DESC LIMIT 1)
          LEFT JOIN episode_watches w ON w.item_id = ?1 AND w.season = k.season AND w.episode = k.episode
+         LEFT JOIN episode_links y ON y.item_id = ?1 AND y.season = k.season AND y.episode = k.episode
          ORDER BY k.season = 0, k.season, k.episode",
     )?;
     let rows = stmt.query_map([item_id], |r| {
@@ -302,6 +335,7 @@ pub fn episodes(conn: &Connection, item_id: i64) -> Result<Vec<EpisodeRow>> {
             path: r.get(9)?,
             size: r.get(10)?,
             watched_at: r.get(11)?,
+            youtube: r.get(12)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

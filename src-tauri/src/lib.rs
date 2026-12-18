@@ -13,10 +13,12 @@ mod player;
 mod players;
 mod scanner;
 mod smtc;
+mod subtitles;
 mod tmdb;
 mod transfers;
 mod tray;
 mod updater;
+mod youtube;
 mod watch;
 
 use regex::Regex;
@@ -217,6 +219,106 @@ fn set_season_watched(app: AppHandle, state: State<AppState>, id: i64, season: i
     let conn = state.db();
     db::set_series_watched(&conn, id, Some(season), value).map_err(err)?;
     db::prune_orphans(&conn).map_err(err)?;
+    let _ = app.emit("library-changed", ());
+    Ok(())
+}
+
+/// Dónde ver una película o serie en `region` (código de país, p. ej. `ES`).
+#[tauri::command]
+async fn watch_providers(app: AppHandle, state: State<'_, AppState>, id: i64, region: String) -> CmdResult<Option<tmdb::WatchProviders>> {
+    let (kind, tmdb_id): (String, Option<i64>) = state
+        .db()
+        .query_row("SELECT kind, tmdb_id FROM items WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(err)?;
+    let Some(tmdb_id) = tmdb_id else { return Ok(None) };
+    let (client, _) = library::client(&app).map_err(err)?;
+    let region = region.trim().to_uppercase();
+    client.watch_providers(&kind, tmdb_id, if region.len() == 2 { &region } else { "US" }).await.map_err(err)
+}
+
+/// Vincula una lista de YouTube a una temporada: cada vídeo a su episodio. Devuelve cuántos se han vinculado.
+#[tauri::command]
+async fn link_playlist(app: AppHandle, state: State<'_, AppState>, id: i64, season: i64, url: String) -> CmdResult<usize> {
+    let list = youtube::list_id(&url).ok_or("bad_playlist")?;
+    let videos = youtube::playlist(&state.http, &list).await.map_err(err)?;
+    if videos.is_empty() {
+        return Err("empty_playlist".into());
+    }
+    let conn = state.db();
+    let episodes: Vec<i64> = {
+        let mut stmt = conn
+            .prepare("SELECT episode FROM episodes WHERE item_id = ?1 AND season = ?2 ORDER BY episode")
+            .map_err(err)?;
+        let rows = stmt.query_map(rusqlite::params![id, season], |r| r.get(0)).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)?
+    };
+    let matched = youtube::match_videos(&videos, &episodes);
+    conn.execute("DELETE FROM episode_links WHERE item_id = ?1 AND season = ?2", rusqlite::params![id, season])
+        .map_err(err)?;
+    for (ep, v) in &matched {
+        conn.execute(
+            "INSERT OR REPLACE INTO episode_links (item_id, season, episode, youtube, title) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![id, season, ep, v.id, v.title],
+        )
+        .map_err(err)?;
+    }
+    let _ = app.emit("library-changed", ());
+    Ok(matched.len())
+}
+
+fn subs_key(state: &AppState) -> CmdResult<String> {
+    db::setting(&state.db(), "opensubtitlesKey")
+        .map_err(err)?
+        .filter(|k| !k.trim().is_empty())
+        .map(|k| k.trim().to_string())
+        .ok_or_else(|| "subs_no_key".into())
+}
+
+/// Busca subtítulos para un archivo (`languages`: códigos separados por comas, p. ej. `es,en`).
+#[tauri::command]
+async fn search_subtitles(state: State<'_, AppState>, file_id: i64, languages: String) -> CmdResult<Vec<subtitles::SubResult>> {
+    let key = subs_key(&state)?;
+    let (path, kind, tmdb, season, episode): (String, String, Option<i64>, Option<i64>, Option<i64>) = state
+        .db()
+        .query_row(
+            "SELECT f.path, i.kind, i.tmdb_id, f.season, f.episode FROM files f JOIN items i ON i.id = f.item_id WHERE f.id = ?1",
+            [file_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .map_err(err)?;
+    let tmdb = tmdb.ok_or("subs_not_identified")?;
+    let target = match (kind.as_str(), season, episode) {
+        ("series", Some(season), Some(episode)) => subtitles::Target::Episode { show_tmdb: tmdb, season, episode },
+        ("series", _, _) => return Err("subs_not_episode".into()),
+        _ => subtitles::Target::Movie { tmdb },
+    };
+    let path = PathBuf::from(path);
+    let hash = tauri::async_runtime::spawn_blocking(move || subtitles::movie_hash(&path).ok()).await.map_err(err)?;
+    subtitles::search(&state.http, &key, &target, hash.as_deref(), &languages).await.map_err(err)
+}
+
+/// Descarga un subtítulo junto al vídeo y apunta la fecha (para el recordatorio de los 50 días).
+#[tauri::command]
+async fn download_subtitle(state: State<'_, AppState>, file_id: i64, sub_file_id: i64, language: String) -> CmdResult<String> {
+    let key = subs_key(&state)?;
+    let video = file_path(&state, file_id)?;
+    let path = subtitles::download(&state.http, &key, sub_file_id, &video, &language).await.map_err(err)?;
+    state
+        .db()
+        .execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('subtitlesLastDownload', date('now', 'localtime'))",
+            [],
+        )
+        .map_err(err)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn unlink_playlist(app: AppHandle, state: State<AppState>, id: i64, season: i64) -> CmdResult<()> {
+    state
+        .db()
+        .execute("DELETE FROM episode_links WHERE item_id = ?1 AND season = ?2", rusqlite::params![id, season])
+        .map_err(err)?;
     let _ = app.emit("library-changed", ());
     Ok(())
 }
@@ -822,6 +924,11 @@ pub fn run() {
             set_watched,
             set_episode_watched,
             set_season_watched,
+            watch_providers,
+            link_playlist,
+            unlink_playlist,
+            search_subtitles,
+            download_subtitle,
             list_history,
             add_history,
             set_history_date,

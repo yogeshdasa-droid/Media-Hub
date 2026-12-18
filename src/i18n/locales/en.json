@@ -369,7 +369,8 @@
     "subOutline": "Black outline around the letters",
     "playerFullscreen": "Open movies in full screen",
     "playRestore": "When the movie ends, show Series Hub again",
-    "autoNextEpisode": "When an episode ends, start the next one"
+    "autoNextEpisode": "When an episode ends, start the next one",
+    "nav_opensubtitles": "Subtitles & platforms"
   },
   "welcome": {
     "title": "Welcome to Series Hub",
@@ -428,7 +429,9 @@
   "notice": {
     "pendingAvailable": "\"{{title}}\" is now in your library and was removed from Pending.",
     "alreadyWatched": "You've already watched \"{{title}}\".",
-    "markedWatched": "\"{{title}}\" marked as watched."
+    "markedWatched": "\"{{title}}\" marked as watched.",
+    "newEpisode": "New episode: {{title}}",
+    "subtitleReminder": "You haven't downloaded subtitles for {{title}} days: grab one so OpenSubtitles doesn't delete your key (at 60 days)."
   },
   "errors": {
     "tmdb_no_key": "Add your TMDb key in Settings first.",
@@ -446,7 +449,15 @@
     "no_video": "There is no picture yet.",
     "is_playing": "Something is playing: close it first.",
     "play_failed": "The file couldn't be opened.",
-    "update_corrupt": "The update download is not valid. Try again later."
+    "update_corrupt": "The update download is not valid. Try again later.",
+    "subs_no_key": "Add your OpenSubtitles key in Settings first.",
+    "subs_unauthorized": "OpenSubtitles rejected the key.",
+    "subs_quota": "You've reached today's OpenSubtitles download limit.",
+    "subs_not_identified": "Identify the series or movie first.",
+    "subs_not_episode": "It's not known which episode this file is.",
+    "bad_playlist": "That link isn't a YouTube playlist.",
+    "empty_playlist": "The playlist is empty or private.",
+    "playlist_not_found": "Playlist not found (is it private?)."
   },
   "conflict": {
     "title": "That name already exists",
@@ -505,7 +516,19 @@
     "unmarkTitle": "Unmark the whole show?",
     "unmarkMessage": "The {{count}} watched episodes of “{{title}}” will be cleared.",
     "random": "Random episode",
-    "next": "Up next"
+    "next": "Up next",
+    "nextAir": "Next episode",
+    "missingCount_one": "{{count}} missing",
+    "missingCount_other": "{{count}} missing",
+    "linkPlaylist": "YouTube playlist",
+    "linkPlaylistHint": "Link an official YouTube playlist to this season to watch the episodes you don't have on disk",
+    "unlinkPlaylist": "Remove the YouTube playlist from this season",
+    "link": "Link",
+    "linked_one": "{{count}} video linked",
+    "linked_other": "{{count}} videos linked",
+    "onYoutube": "On YouTube",
+    "playYoutube": "Watch on YouTube",
+    "searchYoutube": "Search on YouTube"
   },
   "update": {
     "title": "Updates",
@@ -516,5 +539,29 @@
     "message": "A new version of Series Hub ({{version}}) is available. It's downloaded from GitHub, installed and the app restarts (a few seconds).",
     "later": "Later",
     "install": "Update now"
+  },
+  "subs": {
+    "title": "Find subtitles",
+    "search": "Search",
+    "none": "No subtitles found.",
+    "exact": "Exact",
+    "hi": "HI",
+    "download": "Download next to the video",
+    "saved": "Saved next to the video: the player loads it automatically.",
+    "languagesHint": "Comma-separated languages (en,es,fr…)",
+    "noKey": "Add your OpenSubtitles key in",
+    "key": "API key",
+    "keyHint": "Searching subtitles needs a free OpenSubtitles key:",
+    "lastDownload": "Last download: {{date}}. After 60 days without downloads OpenSubtitles deletes the key (we remind you at 50).",
+    "attribution": "Subtitles from OpenSubtitles.com"
+  },
+  "providers": {
+    "title": "Where to watch",
+    "flatrate": "Stream",
+    "free": "Free",
+    "rent": "Rent",
+    "buy": "Buy",
+    "attribution": "Data from JustWatch",
+    "region": "Country for “Where to watch” (2-letter code)"
   }
 }

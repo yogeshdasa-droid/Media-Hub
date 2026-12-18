@@ -17,6 +17,7 @@ import { HistoryList } from "./components/History";
 import { ImportDialog } from "./components/ImportDialog";
 import { PersonDialog } from "./components/PersonDialog";
 import { SearchDialog } from "./components/SearchDialog";
+import { SubtitlesDialog } from "./components/SubtitlesDialog";
 import { Settings } from "./components/Settings";
 import { TitleBar } from "./components/TitleBar";
 import { Toasts } from "./components/Toasts";
@@ -85,6 +86,14 @@ export default function App() {
     const updateTimer = window.setTimeout(() => {
       if (useStore.getState().settings.autoUpdate !== "false") void checkForUpdates(false);
     }, 4000);
+    // OpenSubtitles borra las claves que pasan 60 días sin descargar nada: a los 50, se avisa.
+    const subsTimer = window.setTimeout(() => {
+      const { settings, pushNotice } = useStore.getState();
+      const last = settings.subtitlesLastDownload;
+      if (!settings.opensubtitlesKey || !last) return;
+      const days = (Date.now() - new Date(`${last}T00:00`).getTime()) / 86_400_000;
+      if (days >= 50) pushNotice({ kind: "subtitleReminder", title: String(Math.floor(days)), itemId: null, detail: null });
+    }, 6000);
 
     const onKey = (e: KeyboardEvent) => {
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
@@ -99,6 +108,7 @@ export default function App() {
       subs.forEach((s) => void s.then((f) => f()));
       window.removeEventListener("keydown", onKey);
       window.clearTimeout(updateTimer);
+      window.clearTimeout(subsTimer);
     };
   }, []);
 
@@ -143,6 +153,7 @@ export default function App() {
       <AnimatePresence>
         {settingsOpen && <Settings key="settings" />}
         {dialog?.kind === "search" && <SearchDialog key="search" {...dialog} />}
+        {dialog?.kind === "subtitles" && <SubtitlesDialog key="subtitles" fileId={dialog.fileId} title={dialog.title} />}
         {dialog?.kind === "import" && <ImportDialog key="import" paths={dialog.paths} />}
         {dialog?.kind === "person" && <PersonDialog key={`person${dialog.personId}`} personId={dialog.personId} />}
         {trailer && <Trailer key="trailer" videoKey={trailer} />}

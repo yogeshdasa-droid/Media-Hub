@@ -3383,3 +3383,146 @@ html.player-mode body {
   border-color: var(--accent);
   color: var(--accent-ink);
 }
+
+/* ---- Series Hub 5.3: YouTube, episodios que faltan, subtítulos, dónde verlo ---- */
+.seasons-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.btn.small.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.playlist-row {
+  display: flex;
+  gap: 8px;
+  margin: -4px 0 14px;
+}
+.playlist-row input {
+  flex: 1;
+}
+.episode-play.yt {
+  opacity: 1;
+  background: rgba(220, 30, 30, 0.85);
+  color: #fff;
+}
+.subs-dialog {
+  width: min(760px, 92vw);
+}
+.subs-dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.subs-dialog .input-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.subs-dialog .input-row input {
+  flex: 1;
+}
+.subs-for {
+  margin-top: 0;
+  color: var(--text-2);
+}
+.subs-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+.subs-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+}
+.subs-list li:hover {
+  background: var(--surface-hover);
+}
+.subs-lang {
+  font-weight: 700;
+  font-size: 12px;
+  min-width: 34px;
+  color: var(--text-2);
+}
+.subs-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.subs-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.subs-tag.match {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.subs-count {
+  color: var(--text-3);
+  min-width: 48px;
+  text-align: right;
+}
+.hint.small {
+  font-size: 11px;
+  color: var(--text-3);
+}
+.providers h3 small {
+  color: var(--text-3);
+  font-weight: 400;
+}
+.provider-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px;
+}
+.provider-group > small {
+  display: block;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+.provider-logos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.provider {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+  cursor: pointer;
+  transition: transform 0.15s var(--ease);
+}
+.provider:hover {
+  transform: translateY(-2px);
+}
+.provider img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.provider span {
+  font-size: 9px;
+  padding: 2px;
+}

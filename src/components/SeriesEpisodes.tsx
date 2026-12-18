@@ -1,10 +1,11 @@
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Check, CheckCheck, FolderOpen, Play, Tv } from "lucide-react";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { Check, CheckCheck, FolderOpen, Languages, ListVideo, Loader2, Play, Search, Tv, TvMinimalPlay, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { play } from "../actions";
 import { api, cachedTmdbImage, episodeCode, parseDbDate, type Episode, type Item } from "../api";
 import { useNowPlaying } from "../hooks";
+import { useStore } from "../store";
 import { formatDate, formatRuntime, formatSize } from "../util";
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -34,11 +35,42 @@ export function SeriesEpisodes({ item, episodes, onError }: { item: Item; episod
     nextRef.current?.scrollIntoView({ block: "nearest" });
   }, []);
 
-  const list = episodes.filter((e) => e.season === season);
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [playlistUrl, setPlaylistUrl] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkInfo, setLinkInfo] = useState<string | null>(null);
+  const { setTrailer, openDialog } = useStore.getState();
+
+  const seasonAll = episodes.filter((e) => e.season === season);
+  const isMissing = (e: Episode) => e.fileId == null && (!e.airDate || e.airDate <= today());
+  const missingHere = seasonAll.filter(isMissing).length;
+  const list = onlyMissing && missingHere > 0 ? seasonAll.filter(isMissing) : seasonAll;
+  const hasLinks = seasonAll.some((e) => e.youtube);
+
+  const link = async () => {
+    setLinkBusy(true);
+    setLinkInfo(null);
+    try {
+      const n = await api.linkPlaylist(item.id, season, playlistUrl);
+      setLinkInfo(t("series.linked", { count: n }));
+      setLinking(false);
+      setPlaylistUrl("");
+    } catch (e) {
+      onError(e);
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+  const ytSearch = (e: Episode) =>
+    void openUrl(
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(`${item.originalTitle ?? item.title} ${episodeCode(e.season, e.episode)} ${e.title ?? ""}`.trim())}`,
+    );
+
   const onDisk = list.filter((e) => e.fileId != null);
   const now = today();
   const aired = (e: Episode) => !e.airDate || e.airDate <= now;
-  const seasonWatched = list.length > 0 && list.every((e) => e.watchedAt || (e.fileId == null && !aired(e)));
+  const seasonWatched = seasonAll.length > 0 && seasonAll.every((e) => e.watchedAt || (e.fileId == null && !aired(e)));
 
   const run = (action: () => Promise<unknown>) => void action().catch(onError);
 
@@ -70,20 +102,63 @@ export function SeriesEpisodes({ item, episodes, onError }: { item: Item; episod
             );
           })}
         </div>
-        <button className="btn small" onClick={() => run(() => api.setSeasonWatched(item.id, season, !seasonWatched))}>
-          <CheckCheck size={16} />
-          {seasonWatched ? t("series.unmarkSeason") : t("series.markSeason")}
-        </button>
+        <div className="seasons-actions">
+          {missingHere > 0 && (
+            <button className={onlyMissing ? "btn small active" : "btn small"} onClick={() => setOnlyMissing(!onlyMissing)}>
+              {t("series.missingCount", { count: missingHere })}
+            </button>
+          )}
+          {hasLinks ? (
+            <button
+              className="btn small"
+              onClick={() => run(() => api.unlinkPlaylist(item.id, season))}
+              title={t("series.unlinkPlaylist")}
+            >
+              <X size={16} />
+              YouTube
+            </button>
+          ) : (
+            <button className="btn small" onClick={() => setLinking(!linking)} title={t("series.linkPlaylistHint")}>
+              <ListVideo size={16} />
+              {t("series.linkPlaylist")}
+            </button>
+          )}
+          <button className="btn small" onClick={() => run(() => api.setSeasonWatched(item.id, season, !seasonWatched))}>
+            <CheckCheck size={16} />
+            {seasonWatched ? t("series.unmarkSeason") : t("series.markSeason")}
+          </button>
+        </div>
       </div>
+      {linking && (
+        <div className="input-row playlist-row">
+          <input
+            autoFocus
+            value={playlistUrl}
+            onChange={(e) => setPlaylistUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && playlistUrl.trim()) void link();
+              if (e.key === "Escape") setLinking(false);
+            }}
+            placeholder="https://www.youtube.com/playlist?list=…"
+            spellCheck={false}
+          />
+          <button className="btn" onClick={() => void link()} disabled={linkBusy || !playlistUrl.trim()}>
+            {linkBusy ? <Loader2 size={16} className="spin" /> : <ListVideo size={16} />}
+            {t("series.link")}
+          </button>
+        </div>
+      )}
+      {linkInfo && <p className="hint ok">{linkInfo}</p>}
 
       <ul className="episode-list">
         {list.map((e) => {
           const isNext = next != null && next.season === e.season && next.episode === e.episode;
           const watched = !!e.watchedAt;
           const playable = e.fileId != null;
+          const yt = !playable ? e.youtube : null;
           const still = cachedTmdbImage(e.stillUrl, "w300");
           const progress = isNext && item.position != null && item.duration ? item.position / item.duration : 0;
-          const missing = playable ? null : aired(e) ? t("series.notOnDisk") : t("series.notAired");
+          const missing = playable ? null : yt ? t("series.onYoutube") : aired(e) ? t("series.notOnDisk") : t("series.notAired");
           const date = parseDbDate(e.airDate);
           return (
             <li
@@ -93,11 +168,16 @@ export function SeriesEpisodes({ item, episodes, onError }: { item: Item; episod
             >
               <button
                 className="episode-still"
-                disabled={!playable}
-                onClick={() => e.fileId != null && void play(item.id, { fileId: e.fileId })}
-                title={playable ? (live ? t("menu.goToPlayer") : t("series.playEpisode")) : (missing ?? undefined)}
+                disabled={!playable && !yt}
+                onClick={() => (e.fileId != null ? void play(item.id, { fileId: e.fileId }) : yt && setTrailer(yt))}
+                title={playable ? (live ? t("menu.goToPlayer") : t("series.playEpisode")) : yt ? t("series.playYoutube") : (missing ?? undefined)}
               >
                 {still ? <img src={still} alt="" loading="lazy" decoding="async" /> : <Tv size={26} strokeWidth={1.3} />}
+                {yt && (
+                  <span className="episode-play yt">
+                    <TvMinimalPlay size={18} />
+                  </span>
+                )}
                 {playable && (
                   <span className="episode-play">
                     <Play size={18} fill="currentColor" strokeWidth={0} />
@@ -124,6 +204,26 @@ export function SeriesEpisodes({ item, episodes, onError }: { item: Item; episod
                 {e.overview && <p className="episode-overview">{e.overview}</p>}
               </div>
               <div className="episode-actions">
+                {!playable && !yt && aired(e) && (
+                  <button className="icon-btn small" onClick={() => ytSearch(e)} title={t("series.searchYoutube")}>
+                    <Search size={16} />
+                  </button>
+                )}
+                {e.fileId != null && (
+                  <button
+                    className="icon-btn small"
+                    onClick={() =>
+                      openDialog({
+                        kind: "subtitles",
+                        fileId: e.fileId!,
+                        title: `${item.title} · ${episodeCode(e.season, e.episode)}${e.title ? ` · ${e.title}` : ""}`,
+                      })
+                    }
+                    title={t("subs.title")}
+                  >
+                    <Languages size={16} />
+                  </button>
+                )}
                 {e.path && (
                   <button className="icon-btn small" onClick={() => void revealItemInDir(e.path!)} title={t("detail.showInFolder")}>
                     <FolderOpen size={16} />
@@ -144,7 +244,7 @@ export function SeriesEpisodes({ item, episodes, onError }: { item: Item; episod
           );
         })}
       </ul>
-      {onDisk.length === 0 && list.length > 0 && <p className="hint">{t("series.notOnDisk")}</p>}
+      {onDisk.length === 0 && list.length > 0 && !hasLinks && <p className="hint">{t("series.notOnDisk")}</p>}
     </section>
   );
 }

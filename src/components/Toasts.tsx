@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRightLeft, Bookmark, Check, CheckCheck, Copy, Download, Eye, Loader2, Pause, Play, X } from "lucide-react";
+import { AlertTriangle, ArrowRightLeft, Bookmark, Check, CheckCheck, Copy, Download, Eye, Languages, Loader2, Pause, Play, Tv, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -133,7 +133,7 @@ function RateWatched({ historyId }: { historyId: number }) {
   );
 }
 
-const NOTICE_ICON = { pendingAvailable: Bookmark, alreadyWatched: Eye, markedWatched: CheckCheck };
+const NOTICE_ICON = { pendingAvailable: Bookmark, alreadyWatched: Eye, markedWatched: CheckCheck, newEpisode: Tv, subtitleReminder: Languages };
 const isError = (kind: string) => kind === "transferError" || kind === "playError" || kind === "actionError";
 
 /** Pila de avisos de la esquina: escaneo, reproducción, transferencias, errores y notificaciones. */

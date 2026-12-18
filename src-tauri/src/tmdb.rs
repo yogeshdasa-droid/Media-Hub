@@ -71,6 +71,25 @@ pub struct TvInfo {
     pub episodes: Vec<EpisodeInfo>,
 }
 
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Provider {
+    pub name: String,
+    pub logo: Option<String>,
+    pub priority: i64,
+}
+
+/// Plataformas de un país, por tipo. `link`: la página de TMDb (con los enlaces de JustWatch).
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchProviders {
+    pub link: Option<String>,
+    pub flatrate: Vec<Provider>,
+    pub free: Vec<Provider>,
+    pub rent: Vec<Provider>,
+    pub buy: Vec<Provider>,
+}
+
 /// Un episodio de TMDb.
 pub struct EpisodeInfo {
     pub season: i64,
@@ -264,6 +283,41 @@ impl Tmdb {
             cast: cast.iter().take(20).map(|p| person(p, true)).collect(),
             tv: None,
         })
+    }
+
+    /// Dónde se puede ver (datos de JustWatch vía TMDb) en un país: suscripción, gratis, alquiler y compra.
+    pub async fn watch_providers(&self, kind: &str, id: i64, region: &str) -> Result<Option<WatchProviders>> {
+        let path = if kind == "series" { format!("/tv/{id}/watch/providers") } else { format!("/movie/{id}/watch/providers") };
+        let v = self.get(&path, &[]).await?;
+        let r = &v["results"][region];
+        if r.is_null() {
+            return Ok(None);
+        }
+        let list = |key: &str| -> Vec<Provider> {
+            let mut out: Vec<Provider> = r[key]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|p| Provider {
+                            name: str_of(p, "provider_name").unwrap_or_default(),
+                            logo: str_of(p, "logo_path"),
+                            priority: p["display_priority"].as_i64().unwrap_or(99),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.sort_by_key(|p| p.priority);
+            out
+        };
+        let mut free = list("free");
+        free.extend(list("ads"));
+        Ok(Some(WatchProviders {
+            link: str_of(r, "link"),
+            flatrate: list("flatrate"),
+            free,
+            rent: list("rent"),
+            buy: list("buy"),
+        }))
     }
 
     // -----------------------------------------------------------------------

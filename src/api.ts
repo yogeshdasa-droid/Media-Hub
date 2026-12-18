@@ -46,6 +46,33 @@ export interface Item {
   status: string | null;
   /** Series: el episodio que toca ver (a medias o el siguiente sin ver). */
   nextEpisode: { fileId: number; season: number; episode: number; title: string | null } | null;
+  /** Series: episodios ya emitidos (sin especiales) que no tienes en disco. */
+  missingEpisodes: number;
+  /** Series: el próximo que se emite, si se sabe. */
+  nextAir: { season: number; episode: number; airDate: string; title: string | null } | null;
+}
+
+export interface Provider {
+  name: string;
+  logo: string | null;
+  priority: number;
+}
+
+export interface WatchProviders {
+  link: string | null;
+  flatrate: Provider[];
+  free: Provider[];
+  rent: Provider[];
+  buy: Provider[];
+}
+
+export interface SubResult {
+  fileId: number;
+  name: string;
+  language: string;
+  downloads: number;
+  hashMatch: boolean;
+  hearingImpaired: boolean;
 }
 
 /** Un episodio de una serie: lo de TMDb, su archivo (si lo tienes) y si está visto. */
@@ -62,6 +89,8 @@ export interface Episode {
   path: string | null;
   size: number | null;
   watchedAt: string | null;
+  /** Vídeo de YouTube vinculado (para verlo si no está en disco). */
+  youtube: string | null;
 }
 
 /** "S01E03". */
@@ -198,7 +227,9 @@ export interface Notice {
     | "markedWatched"
     | "askFinished"
     | "playError"
-    | "actionError";
+    | "actionError"
+    | "newEpisode"
+    | "subtitleReminder";
   title: string;
   itemId: number | null;
   detail: string | null;
@@ -301,6 +332,12 @@ export const api = {
   setEpisodeWatched: (id: number, season: number, episode: number, value: boolean) =>
     invoke<void>("set_episode_watched", { id, season, episode, value }),
   setSeasonWatched: (id: number, season: number, value: boolean) => invoke<void>("set_season_watched", { id, season, value }),
+  watchProviders: (id: number, region: string) => invoke<WatchProviders | null>("watch_providers", { id, region }),
+  linkPlaylist: (id: number, season: number, url: string) => invoke<number>("link_playlist", { id, season, url }),
+  unlinkPlaylist: (id: number, season: number) => invoke<void>("unlink_playlist", { id, season }),
+  searchSubtitles: (fileId: number, languages: string) => invoke<SubResult[]>("search_subtitles", { fileId, languages }),
+  downloadSubtitle: (fileId: number, subFileId: number, language: string) =>
+    invoke<string>("download_subtitle", { fileId, subFileId, language }),
   validateTmdbKey: (key: string) => invoke<boolean>("validate_tmdb_key", { key }),
   detectPlayers: () => invoke<Player[]>("detect_players"),
   playItem: (id: number, opts: { fileId?: number; fromStart?: boolean } = {}) =>

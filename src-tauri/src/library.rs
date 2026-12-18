@@ -170,6 +170,18 @@ pub async fn scan(app: AppHandle) -> Result<()> {
         }
     }
 
+    // 3b. Series en emisión: se actualiza la ficha cada pocos días para enterarse de episodios nuevos.
+    if !key.is_empty() {
+        let ongoing = ongoing_series(&state.db())?;
+        if !ongoing.is_empty() {
+            let client = Tmdb::new(state.http.clone(), &key);
+            refresh_items(&app, &client, &language, ongoing, &notifier).await;
+        }
+    }
+    if let Err(e) = new_episode_notices(&app) {
+        eprintln!("[scan] episodios nuevos: {e:#}");
+    }
+
     // 4. Imágenes que falten (p. ej. si se cortó la conexión en un escaneo anterior).
     download_missing_images(&app).await;
 
@@ -214,6 +226,57 @@ fn items_to_refresh(conn: &Connection, not_in: Option<&str>) -> Result<Vec<(i64,
          WHERE tmdb_id IS NOT NULL AND (?1 IS NULL OR COALESCE(meta_language, '') != ?1)",
     )?;
     Ok(stmt.query_map([not_in], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Series que no han terminado y cuya ficha tiene más de 3 días.
+fn ongoing_series(conn: &Connection) -> Result<Vec<(i64, i64, String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, tmdb_id, title, kind FROM items
+         WHERE kind = 'series' AND tmdb_id IS NOT NULL
+           AND COALESCE(status, '') NOT IN ('Ended', 'Canceled')
+           AND (updated_at IS NULL OR updated_at < datetime('now', '-3 days'))",
+    )?;
+    Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Episodios ya emitidos que no tienes en disco y de los que aún no se ha avisado. Se avisa solo de
+/// los recientes (últimos 14 días); los antiguos se apuntan sin aviso para no llenar la pantalla.
+pub fn new_episode_notices(app: &AppHandle) -> Result<()> {
+    let fresh: Vec<(i64, String, i64, i64, bool)> = {
+        let state = app.state::<AppState>();
+        let conn = state.db();
+        let mut stmt = conn.prepare(
+            "SELECT e.item_id, i.title, e.season, e.episode, e.air_date >= date('now', '-14 days')
+             FROM episodes e JOIN items i ON i.id = e.item_id
+             WHERE e.season > 0 AND e.air_date IS NOT NULL AND e.air_date <= date('now')
+               AND NOT EXISTS (SELECT 1 FROM files f WHERE f.item_id = e.item_id AND f.season = e.season
+                                 AND e.episode BETWEEN f.episode AND COALESCE(f.episode_end, f.episode))
+               AND NOT EXISTS (SELECT 1 FROM episode_watches w WHERE w.item_id = e.item_id
+                                 AND w.season = e.season AND w.episode = e.episode)
+               AND NOT EXISTS (SELECT 1 FROM episode_notices n WHERE n.item_id = e.item_id
+                                 AND n.season = e.season AND n.episode = e.episode)
+             ORDER BY i.title, e.season, e.episode",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        let rows: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        let tx = conn.unchecked_transaction()?;
+        for (item, _, season, episode, _) in &rows {
+            tx.execute(
+                "INSERT OR IGNORE INTO episode_notices (item_id, season, episode) VALUES (?1, ?2, ?3)",
+                rusqlite::params![item, season, episode],
+            )?;
+        }
+        tx.commit()?;
+        rows
+    };
+    // Un aviso por serie (con el primero de los nuevos).
+    let mut seen = std::collections::HashSet::new();
+    for (item, title, season, episode, recent) in fresh {
+        if recent && seen.insert(item) {
+            notice(app, "newEpisode", format!("{title} · S{season:02}E{episode:02}"), Some(item), None);
+        }
+    }
+    Ok(())
 }
 
 /// Vuelve a descargar la ficha de esas películas (con el progreso en la esquina).

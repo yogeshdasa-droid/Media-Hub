@@ -8,6 +8,7 @@ import {
   Clapperboard,
   Copy,
   FolderOpen,
+  Languages,
   Pause,
   Play,
   RefreshCw,
@@ -22,7 +23,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { deleteFile, deleteMovie, errorText, playLabel, transferFile, unmarkWatched } from "../actions";
-import { api, cachedTmdbImage, fileUrl, parseDbDate, type Item, type ItemDetail } from "../api";
+import { api, cachedTmdbImage, episodeCode, fileUrl, parseDbDate, type Item, type ItemDetail } from "../api";
 import { useNowPlaying, useWheelScrollX } from "../hooks";
 import { useStore } from "../store";
 import {
@@ -38,6 +39,7 @@ import {
 import { ItemHistory } from "./History";
 import { PosterImage } from "./PosterCard";
 import { SeriesEpisodes } from "./SeriesEpisodes";
+import { WatchProviders } from "./WatchProviders";
 import { Stars } from "./Stars";
 
 /** Un icono por cada tipo de subtítulo externo (SRT, ASS…); al pasar el ratón, sus nombres. */
@@ -329,6 +331,14 @@ export function Detail({ item }: { item: Item }) {
                   <dd>{t(`series.status_${item.status}`, { defaultValue: item.status })}</dd>
                 </>
               )}
+              {series && item.nextAir && (
+                <>
+                  <dt>{t("series.nextAir")}</dt>
+                  <dd>
+                    {episodeCode(item.nextAir.season, item.nextAir.episode)} · {formatDate(parseDbDate(item.nextAir.airDate))}
+                  </dd>
+                </>
+              )}
               {item.countries.length > 0 && (
                 <>
                   <dt>{t("detail.countries")}</dt>
@@ -371,6 +381,8 @@ export function Detail({ item }: { item: Item }) {
           </section>
         )}
 
+        <WatchProviders item={item} />
+
         {series && detail && <SeriesEpisodes item={item} episodes={detail.episodes} onError={(e) => setError(errorText(String(e)))} />}
 
         {detail && files.length > 0 && (
@@ -410,6 +422,13 @@ export function Detail({ item }: { item: Item }) {
                     )}
                     <button className="icon-btn small" onClick={() => void revealItemInDir(f.path)} title={t("detail.showInFolder")}>
                       <FolderOpen size={16} />
+                    </button>
+                    <button
+                      className="icon-btn small"
+                      onClick={() => openDialog({ kind: "subtitles", fileId: f.id, title: f.path.split(/[\\/]/).pop() ?? item.title })}
+                      title={t("subs.title")}
+                    >
+                      <Languages size={16} />
                     </button>
                     <button className="icon-btn small" onClick={() => void transferFile(f.id, f.path, "copy")} title={t("detail.copyTo")}>
                       <Copy size={16} />

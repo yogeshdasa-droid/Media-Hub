@@ -369,7 +369,8 @@
     "subOutline": "Contorno negro en las letras",
     "playerFullscreen": "Abrir las películas en pantalla completa",
     "playRestore": "Al terminar la película, volver a mostrar Series Hub",
-    "autoNextEpisode": "Al acabar un episodio, empezar el siguiente"
+    "autoNextEpisode": "Al acabar un episodio, empezar el siguiente",
+    "nav_opensubtitles": "Subtítulos y plataformas"
   },
   "welcome": {
     "title": "Bienvenido a Series Hub",
@@ -428,7 +429,9 @@
   "notice": {
     "pendingAvailable": "«{{title}}» ya está en tu biblioteca y sale de Pendientes.",
     "alreadyWatched": "Ya viste «{{title}}».",
-    "markedWatched": "«{{title}}» marcada como vista."
+    "markedWatched": "«{{title}}» marcada como vista.",
+    "newEpisode": "Nuevo episodio: {{title}}",
+    "subtitleReminder": "Hace {{title}} días que no descargas subtítulos: descarga alguno para que OpenSubtitles no borre tu clave (a los 60 días)."
   },
   "errors": {
     "tmdb_no_key": "Primero añade tu clave de TMDb en Ajustes.",
@@ -446,7 +449,15 @@
     "no_video": "Aún no hay imagen.",
     "is_playing": "Se está reproduciendo algo: ciérralo antes.",
     "play_failed": "No se ha podido abrir el archivo.",
-    "update_corrupt": "La descarga de la actualización no es correcta. Inténtalo más tarde."
+    "update_corrupt": "La descarga de la actualización no es correcta. Inténtalo más tarde.",
+    "subs_no_key": "Primero añade tu clave de OpenSubtitles en Ajustes.",
+    "subs_unauthorized": "OpenSubtitles no acepta la clave.",
+    "subs_quota": "Has llegado al límite de descargas de OpenSubtitles por hoy.",
+    "subs_not_identified": "Primero identifica la serie o película.",
+    "subs_not_episode": "No se sabe qué episodio es este archivo.",
+    "bad_playlist": "Ese enlace no es una lista de YouTube.",
+    "empty_playlist": "La lista está vacía o es privada.",
+    "playlist_not_found": "No se encuentra la lista (¿es privada?)."
   },
   "conflict": {
     "title": "Ese nombre ya existe",
@@ -505,7 +516,19 @@
     "unmarkTitle": "¿Desmarcar toda la serie?",
     "unmarkMessage": "Se borran los {{count}} episodios vistos de «{{title}}».",
     "random": "Episodio al azar",
-    "next": "Siguiente"
+    "next": "Siguiente",
+    "nextAir": "Próximo episodio",
+    "missingCount_one": "Te falta {{count}}",
+    "missingCount_other": "Te faltan {{count}}",
+    "linkPlaylist": "Lista de YouTube",
+    "linkPlaylistHint": "Vincula una lista oficial de YouTube a esta temporada para ver los episodios que no tienes en disco",
+    "unlinkPlaylist": "Quitar la lista de YouTube de esta temporada",
+    "link": "Vincular",
+    "linked_one": "{{count}} vídeo vinculado",
+    "linked_other": "{{count}} vídeos vinculados",
+    "onYoutube": "En YouTube",
+    "playYoutube": "Ver en YouTube",
+    "searchYoutube": "Buscar en YouTube"
   },
   "update": {
     "title": "Actualizaciones",
@@ -516,5 +539,29 @@
     "message": "Hay una versión nueva de Series Hub ({{version}}). Se descarga de GitHub, se instala y la app se reinicia (unos segundos).",
     "later": "Más tarde",
     "install": "Actualizar ahora"
+  },
+  "subs": {
+    "title": "Buscar subtítulos",
+    "search": "Buscar",
+    "none": "No se han encontrado subtítulos.",
+    "exact": "Exacto",
+    "hi": "Sordos",
+    "download": "Descargar junto al vídeo",
+    "saved": "Guardado junto al vídeo: el reproductor lo carga solo.",
+    "languagesHint": "Idiomas separados por comas (es,en,fr…)",
+    "noKey": "Añade tu clave de OpenSubtitles en",
+    "key": "Clave de la API",
+    "keyHint": "Para buscar subtítulos hace falta una clave gratuita de OpenSubtitles:",
+    "lastDownload": "Última descarga: {{date}}. Si pasan 60 días sin descargar, OpenSubtitles borra la clave (te avisamos a los 50).",
+    "attribution": "Subtítulos de OpenSubtitles.com"
+  },
+  "providers": {
+    "title": "Dónde verlo",
+    "flatrate": "Suscripción",
+    "free": "Gratis",
+    "rent": "Alquiler",
+    "buy": "Compra",
+    "attribution": "Datos de JustWatch",
+    "region": "País para «Dónde verlo» (código de 2 letras)"
   }
 }
