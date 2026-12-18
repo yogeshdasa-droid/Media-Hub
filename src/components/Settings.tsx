@@ -25,6 +25,67 @@ export function defaultMetadataLanguage(uiLanguage: string): string {
   return META_LANGUAGES.find((l) => l.startsWith(uiLanguage)) ?? "en-US";
 }
 
+/** Copia diaria de la base de datos (lo visto, notas, ajustes) en otra unidad. */
+function BackupSettings() {
+  const { t } = useTranslation();
+  const settings = useStore((s) => s.settings);
+  const { setSetting } = useStore.getState();
+  const [info, setInfo] = useState<{ dir: string; last: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const load = () => api.backupInfo().then(setInfo, () => setInfo(null));
+  useEffect(() => {
+    void load();
+  }, []);
+  const pick = async () => {
+    const dir = await open({ directory: true, defaultPath: info?.dir });
+    if (typeof dir === "string") {
+      setSetting("backupDir", dir);
+      await api.setSetting("backupDir", dir);
+      await load();
+    }
+  };
+  const now = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const path = await api.backupNow();
+      setMsg({ ok: true, text: t("backup.done", { path }) });
+      await load();
+    } catch (e) {
+      setMsg({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <p className="hint">{t("backup.hint")}</p>
+      <div className="input-row">
+        <button className="link-btn inline path-link" onClick={() => void pick()} title={t("backup.change")}>
+          {info?.dir ?? "…"}
+        </button>
+      </div>
+      <p className="hint">
+        {info?.last ? t("backup.last", { date: formatDate(parseDbDate(info.last)) }) : t("backup.never")}
+      </p>
+      <button className="btn" onClick={() => void now()} disabled={busy}>
+        {busy ? <Loader2 size={16} className="spin" /> : <RefreshCw size={16} />}
+        {t("backup.now")}
+      </button>
+      <label className="check settings-check">
+        <input
+          type="checkbox"
+          checked={settings.autoBackup !== "false"}
+          onChange={(e) => setSetting("autoBackup", String(e.target.checked))}
+        />
+        {t("backup.auto")}
+      </label>
+      {msg && <p className={msg.ok ? "hint ok" : "hint error"}>{msg.text}</p>}
+    </>
+  );
+}
+
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
     <section className="settings-section" data-section={id}>
@@ -180,7 +241,7 @@ export function Settings() {
 
   // Secciones a la izquierda: al pulsar una se va a ella; al desplazarse se marca la que se ve.
   const bodyRef = useRef<HTMLDivElement>(null);
-  const sections = ["appearance", "window", "player", "libraries", "tmdb", "opensubtitles", "letterboxd", "about"];
+  const sections = ["appearance", "window", "player", "libraries", "tmdb", "opensubtitles", "backup", "letterboxd", "about"];
   const [active, setActive] = useState(sections[0]);
   // Mientras se desplaza por un clic en la lista, no se va marcando cada sección por la que pasa.
   const jumping = useRef(false);
@@ -478,6 +539,10 @@ export function Settings() {
                   spellCheck={false}
                 />
               </label>
+            </Section>
+
+            <Section id="backup" title={t("settings.nav_backup")}>
+              <BackupSettings />
             </Section>
 
             <Section id="letterboxd" title="Letterboxd">

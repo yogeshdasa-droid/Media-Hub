@@ -810,6 +810,15 @@ mod tests {
         let items = list_items(&conn, Path::new("C:/cache")).unwrap();
         let (movies, series): (Vec<_>, Vec<_>) = items.iter().partition(|i| i.kind == "movie");
         println!("{} películas, {} series", movies.len(), series.len());
+        let st = crate::extras::stats(&conn).unwrap();
+        println!(
+            "stats: {} episodios ({} min), {} películas ({} min), {} terminadas, racha {}/{}, top {:?}",
+            st.episodes, st.series_minutes, st.movies, st.movie_minutes, st.series_completed,
+            st.streak_current, st.streak_best, st.top_series.iter().map(|t| (&t.title, t.episodes)).collect::<Vec<_>>()
+        );
+        for e in crate::extras::calendar(&conn).unwrap().iter().take(8) {
+            println!("cal: {} {} S{:02}E{:02} disk={} seen={}", e.air_date, e.show, e.season, e.episode, e.on_disk, e.watched);
+        }
         for i in &series {
             let d = item_detail(&conn, i.id).unwrap();
             let next = i.next_episode.as_ref().map(|n| format!("S{:02}E{:02}", n.season, n.episode));

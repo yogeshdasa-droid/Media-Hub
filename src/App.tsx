@@ -18,6 +18,8 @@ import { ImportDialog } from "./components/ImportDialog";
 import { PersonDialog } from "./components/PersonDialog";
 import { SearchDialog } from "./components/SearchDialog";
 import { SubtitlesDialog } from "./components/SubtitlesDialog";
+import { CalendarDialog } from "./components/CalendarDialog";
+import { StatsDialog } from "./components/StatsDialog";
 import { Settings } from "./components/Settings";
 import { TitleBar } from "./components/TitleBar";
 import { Toasts } from "./components/Toasts";
@@ -153,6 +155,8 @@ export default function App() {
       <AnimatePresence>
         {settingsOpen && <Settings key="settings" />}
         {dialog?.kind === "search" && <SearchDialog key="search" {...dialog} />}
+        {dialog?.kind === "calendar" && <CalendarDialog key="calendar" />}
+        {dialog?.kind === "stats" && <StatsDialog key="stats" />}
         {dialog?.kind === "subtitles" && <SubtitlesDialog key="subtitles" fileId={dialog.fileId} title={dialog.title} />}
         {dialog?.kind === "import" && <ImportDialog key="import" paths={dialog.paths} />}
         {dialog?.kind === "person" && <PersonDialog key={`person${dialog.personId}`} personId={dialog.personId} />}

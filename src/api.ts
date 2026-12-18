@@ -66,6 +66,42 @@ export interface WatchProviders {
   buy: Provider[];
 }
 
+export interface Recommendation {
+  id: number;
+  title: string;
+  originalTitle: string;
+  year: number | null;
+  posterPath: string | null;
+  overview: string;
+  kind: "movie" | "series";
+  itemId: number | null;
+  watchlist: boolean;
+}
+
+export interface WatchStats {
+  seriesMinutes: number;
+  movieMinutes: number;
+  episodes: number;
+  movies: number;
+  seriesStarted: number;
+  seriesCompleted: number;
+  streakCurrent: number;
+  streakBest: number;
+  months: { month: string; minutes: number; episodes: number; movies: number }[];
+  topSeries: { itemId: number; title: string; episodes: number; minutes: number }[];
+}
+
+export interface CalendarEntry {
+  itemId: number;
+  show: string;
+  season: number;
+  episode: number;
+  title: string | null;
+  airDate: string;
+  onDisk: boolean;
+  watched: boolean;
+}
+
 export interface SubResult {
   fileId: number;
   name: string;
@@ -332,6 +368,11 @@ export const api = {
   setEpisodeWatched: (id: number, season: number, episode: number, value: boolean) =>
     invoke<void>("set_episode_watched", { id, season, episode, value }),
   setSeasonWatched: (id: number, season: number, value: boolean) => invoke<void>("set_season_watched", { id, season, value }),
+  recommendations: (id: number) => invoke<Recommendation[]>("recommendations", { id }),
+  watchStats: () => invoke<WatchStats>("watch_stats"),
+  calendar: () => invoke<CalendarEntry[]>("calendar"),
+  backupInfo: () => invoke<{ dir: string; last: string | null }>("backup_info"),
+  backupNow: () => invoke<string>("backup_now"),
   watchProviders: (id: number, region: string) => invoke<WatchProviders | null>("watch_providers", { id, region }),
   linkPlaylist: (id: number, season: number, url: string) => invoke<number>("link_playlist", { id, season, url }),
   unlinkPlaylist: (id: number, season: number) => invoke<void>("unlink_playlist", { id, season }),

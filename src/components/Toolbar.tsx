@@ -1,4 +1,4 @@
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Download, Plus, RefreshCw, Search, Settings, Shuffle, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, CalendarDays, ChartColumn, Download, Plus, RefreshCw, Search, Settings, Shuffle, SlidersHorizontal, X } from "lucide-react";
 import { motion } from "motion/react";
 import { forwardRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -163,6 +163,12 @@ export const Toolbar = forwardRef<HTMLInputElement>(function Toolbar(_, searchRe
           title={t("toolbar.rescan")}
         >
           <RefreshCw size={18} className={s.scanning ? "spin" : undefined} />
+        </button>
+        <button className="icon-btn" onClick={() => useStore.getState().openDialog({ kind: "calendar" })} title={t("calendar.title")}>
+          <CalendarDays size={18} />
+        </button>
+        <button className="icon-btn" onClick={() => useStore.getState().openDialog({ kind: "stats" })} title={t("stats.title")}>
+          <ChartColumn size={18} />
         </button>
         <button className="icon-btn" onClick={() => actions.openSettings(true)} title={t("toolbar.settings")}>
           <Settings size={18} />

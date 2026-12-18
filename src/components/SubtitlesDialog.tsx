@@ -117,7 +117,7 @@ export function SubtitlesDialog({ fileId, title }: { fileId: number; title: stri
                       </span>
                       {r.hashMatch && <span className="subs-tag match">{t("subs.exact")}</span>}
                       {r.hearingImpaired && <span className="subs-tag">{t("subs.hi")}</span>}
-                      <small className="subs-count">{formatNumber(r.downloads)}</small>
+                      <small className="subs-count">{formatNumber(r.downloads, 0)}</small>
                       <button
                         className="icon-btn small"
                         onClick={() => void download(r)}

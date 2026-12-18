@@ -370,7 +370,8 @@
     "playerFullscreen": "Abrir las películas en pantalla completa",
     "playRestore": "Al terminar la película, volver a mostrar Series Hub",
     "autoNextEpisode": "Al acabar un episodio, empezar el siguiente",
-    "nav_opensubtitles": "Subtítulos y plataformas"
+    "nav_opensubtitles": "Subtítulos y plataformas",
+    "nav_backup": "Copia de seguridad"
   },
   "welcome": {
     "title": "Bienvenido a Series Hub",
@@ -563,5 +564,58 @@
     "buy": "Compra",
     "attribution": "Datos de JustWatch",
     "region": "País para «Dónde verlo» (código de 2 letras)"
+  },
+  "calendar": {
+    "title": "Calendario de estrenos",
+    "today": "Hoy",
+    "tomorrow": "Mañana",
+    "yesterday": "Ayer",
+    "upcoming": "Próximamente",
+    "recent": "Emitidos hace poco",
+    "watched": "Visto",
+    "onDisk": "En disco",
+    "empty": "No hay estrenos de tus series en las próximas semanas.",
+    "hint": "Las series en emisión se actualizan cada 3 días al escanear."
+  },
+  "stats": {
+    "title": "Estadísticas",
+    "hours": "Horas vistas",
+    "days": "{{n}} días",
+    "episodes": "Episodios",
+    "movies": "Películas",
+    "hoursOf": "{{n}} h",
+    "completed": "Series terminadas",
+    "started": "de {{n}} empezadas",
+    "streak": "Racha actual",
+    "daysCount_one": "{{count}} día",
+    "daysCount_other": "{{count}} días",
+    "best_one": "mejor: {{count}} día",
+    "best_other": "mejor: {{count}} días",
+    "perMonth": "Horas por mes",
+    "month": "Mes",
+    "showTable": "Ver tabla",
+    "showChart": "Ver gráfico",
+    "hoursShort": "{{n}} h",
+    "epCount_one": "{{count}} episodio",
+    "epCount_other": "{{count}} episodios",
+    "movieCount_one": "{{count}} película",
+    "movieCount_other": "{{count}} películas",
+    "topSeries": "Las series que más has visto",
+    "hint": "Los episodios sin duración en TMDb cuentan como 40 minutos. Marcar una temporada entera como vista cuenta para el día en que la marcas."
+  },
+  "recs": {
+    "title": "Si te gustó, prueba…",
+    "pending": "en Pendientes",
+    "inLibrary": "en tu biblioteca",
+    "hint": "Recomendaciones de TMDb. Pulsa una que no tengas para añadirla a Pendientes."
+  },
+  "backup": {
+    "hint": "Una copia al día de tu base de datos (lo visto, notas, listas y ajustes). Se guardan las últimas 14. Pulsa la carpeta para cambiarla.",
+    "change": "Cambiar carpeta",
+    "last": "Última copia: {{date}}",
+    "never": "Aún no hay ninguna copia.",
+    "now": "Hacer copia ahora",
+    "auto": "Hacer una copia al día automáticamente",
+    "done": "Copia guardada en {{path}}"
   }
 }

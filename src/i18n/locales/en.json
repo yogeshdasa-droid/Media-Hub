@@ -370,7 +370,8 @@
     "playerFullscreen": "Open movies in full screen",
     "playRestore": "When the movie ends, show Series Hub again",
     "autoNextEpisode": "When an episode ends, start the next one",
-    "nav_opensubtitles": "Subtitles & platforms"
+    "nav_opensubtitles": "Subtitles & platforms",
+    "nav_backup": "Backup"
   },
   "welcome": {
     "title": "Welcome to Series Hub",
@@ -563,5 +564,58 @@
     "buy": "Buy",
     "attribution": "Data from JustWatch",
     "region": "Country for “Where to watch” (2-letter code)"
+  },
+  "calendar": {
+    "title": "Release calendar",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "yesterday": "Yesterday",
+    "upcoming": "Coming up",
+    "recent": "Recently aired",
+    "watched": "Watched",
+    "onDisk": "On disk",
+    "empty": "None of your series air in the coming weeks.",
+    "hint": "Ongoing series refresh every 3 days when scanning."
+  },
+  "stats": {
+    "title": "Statistics",
+    "hours": "Hours watched",
+    "days": "{{n}} days",
+    "episodes": "Episodes",
+    "movies": "Movies",
+    "hoursOf": "{{n}} h",
+    "completed": "Series finished",
+    "started": "of {{n}} started",
+    "streak": "Current streak",
+    "daysCount_one": "{{count}} day",
+    "daysCount_other": "{{count}} days",
+    "best_one": "best: {{count}} day",
+    "best_other": "best: {{count}} days",
+    "perMonth": "Hours per month",
+    "month": "Month",
+    "showTable": "Show table",
+    "showChart": "Show chart",
+    "hoursShort": "{{n}} h",
+    "epCount_one": "{{count}} episode",
+    "epCount_other": "{{count}} episodes",
+    "movieCount_one": "{{count}} movie",
+    "movieCount_other": "{{count}} movies",
+    "topSeries": "Your most watched series",
+    "hint": "Episodes without a TMDb runtime count as 40 minutes. Marking a whole season as watched counts on the day you mark it."
+  },
+  "recs": {
+    "title": "If you liked it, try…",
+    "pending": "in Pending",
+    "inLibrary": "in your library",
+    "hint": "TMDb recommendations. Click one you don't have to add it to Pending."
+  },
+  "backup": {
+    "hint": "A daily copy of your database (watches, ratings, lists and settings). The last 14 are kept. Click the folder to change it.",
+    "change": "Change folder",
+    "last": "Last backup: {{date}}",
+    "never": "No backups yet.",
+    "now": "Back up now",
+    "auto": "Back up automatically once a day",
+    "done": "Backup saved to {{path}}"
   }
 }

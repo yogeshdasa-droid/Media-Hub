@@ -1,4 +1,5 @@
 mod db;
+mod extras;
 mod frames;
 mod images;
 mod imdb;
@@ -311,6 +312,73 @@ async fn download_subtitle(state: State<'_, AppState>, file_id: i64, sub_file_id
         )
         .map_err(err)?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Recommendation {
+    #[serde(flatten)]
+    candidate: tmdb::Candidate,
+    kind: String,
+    /// La ficha, si ya está en la biblioteca (o en Pendientes).
+    item_id: Option<i64>,
+    watchlist: bool,
+}
+
+#[tauri::command]
+async fn recommendations(app: AppHandle, state: State<'_, AppState>, id: i64) -> CmdResult<Vec<Recommendation>> {
+    let (kind, tmdb_id): (String, Option<i64>) = state
+        .db()
+        .query_row("SELECT kind, tmdb_id FROM items WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(err)?;
+    let Some(tmdb_id) = tmdb_id else { return Ok(vec![]) };
+    let (client, language) = library::client(&app).map_err(err)?;
+    let list = client.recommendations(&kind, tmdb_id, &language).await.map_err(err)?;
+    let conn = state.db();
+    let mut out = Vec::new();
+    for c in list.into_iter().take(20) {
+        let found = extras::item_by_tmdb(&conn, &kind, c.id).map_err(err)?;
+        out.push(Recommendation {
+            item_id: found.map(|f| f.0),
+            watchlist: found.is_some_and(|f| f.1),
+            kind: kind.clone(),
+            candidate: c,
+        });
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn watch_stats(state: State<AppState>) -> CmdResult<extras::Stats> {
+    extras::stats(&state.db()).map_err(err)
+}
+
+#[tauri::command]
+fn calendar(state: State<AppState>) -> CmdResult<Vec<extras::CalendarEntry>> {
+    extras::calendar(&state.db()).map_err(err)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupInfo {
+    dir: String,
+    last: Option<String>,
+}
+
+#[tauri::command]
+fn backup_info(state: State<AppState>) -> CmdResult<BackupInfo> {
+    let conn = state.db();
+    Ok(BackupInfo {
+        dir: extras::backup_dir(&conn).to_string_lossy().into_owned(),
+        last: db::setting(&conn, "lastBackup").map_err(err)?,
+    })
+}
+
+#[tauri::command]
+fn backup_now(state: State<AppState>) -> CmdResult<String> {
+    let conn = state.db();
+    let dir = extras::backup_dir(&conn);
+    extras::backup(&conn, &dir).map(|p| p.to_string_lossy().into_owned()).map_err(err)
 }
 
 #[tauri::command]
@@ -897,6 +965,17 @@ pub fn run() {
             });
             // Archivos nuevos o borrados en las carpetas de la biblioteca: se reescanea solo.
             watch::start(app.handle());
+            // Copia de seguridad diaria de la base de datos (G:\Series Hub Backup), sin estorbar al arrancar.
+            if std::env::var_os("KMOVIES_DATA_DIR").is_none() {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(20));
+                    let state = handle.state::<AppState>();
+                    if let Err(e) = extras::auto_backup(&state.db()) {
+                        eprintln!("[backup] {e:#}");
+                    }
+                });
+            }
             // libmpv va dentro del ejecutable: se descomprime ya, en segundo plano, si hace falta.
             mpv::prepare(lib_dir);
             // Cerrar o minimizar al icono, recordar el tamaño y la posición, y cerrar las películas
@@ -927,6 +1006,11 @@ pub fn run() {
             watch_providers,
             link_playlist,
             unlink_playlist,
+            recommendations,
+            watch_stats,
+            calendar,
+            backup_info,
+            backup_now,
             search_subtitles,
             download_subtitle,
             list_history,

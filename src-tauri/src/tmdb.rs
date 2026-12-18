@@ -285,6 +285,21 @@ impl Tmdb {
         })
     }
 
+    /// Recomendaciones de TMDb para una película o serie (sin las de adultos).
+    pub async fn recommendations(&self, kind: &str, id: i64, language: &str) -> Result<Vec<Candidate>> {
+        let path = if kind == "series" { format!("/tv/{id}/recommendations") } else { format!("/movie/{id}/recommendations") };
+        let v = self.get(&path, &[("language", language)]).await?;
+        Ok(v["results"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|m| !m["adult"].as_bool().unwrap_or(false))
+                    .map(|m| if kind == "series" { candidate_tv(m) } else { candidate(m) })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     /// Dónde se puede ver (datos de JustWatch vía TMDb) en un país: suscripción, gratis, alquiler y compra.
     pub async fn watch_providers(&self, kind: &str, id: i64, region: &str) -> Result<Option<WatchProviders>> {
         let path = if kind == "series" { format!("/tv/{id}/watch/providers") } else { format!("/movie/{id}/watch/providers") };

@@ -40,6 +40,7 @@ import { ItemHistory } from "./History";
 import { PosterImage } from "./PosterCard";
 import { SeriesEpisodes } from "./SeriesEpisodes";
 import { WatchProviders } from "./WatchProviders";
+import { Recommendations } from "./Recommendations";
 import { Stars } from "./Stars";
 
 /** Un icono por cada tipo de subtítulo externo (SRT, ASS…); al pasar el ratón, sus nombres. */
@@ -447,6 +448,8 @@ export function Detail({ item }: { item: Item }) {
         )}
 
         {!series && <ItemHistory item={item} />}
+
+        <Recommendations item={item} />
       </div>
     </div>
   );
