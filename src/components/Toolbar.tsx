@@ -67,7 +67,8 @@ export const Toolbar = forwardRef<HTMLInputElement>(
       : views.includes("series")
         ? "series"
         : views[0];
-    const podcastCount = usePodcasts((p) => p.list.length);
+    // Lo que se ve en la lista: podcasts sueltos + canales (las listas de un canal van dentro de él).
+    const podcastCount = usePodcasts((p) => p.list.filter((x) => x.channelId == null).length + p.channels.length);
     const podcastNew = usePodcasts((p) => newCount(p.list));
 
     // Al azar entre lo que se ve: si está en disco se reproduce directamente; si no, se abre su ficha.
