@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy, Minus, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -9,6 +10,12 @@ const win = getCurrentWindow();
 export function TitleBar() {
   const { t } = useTranslation();
   const [maximized, setMaximized] = useState(false);
+  // La versión real del programa (la misma que mira el actualizador).
+  const [version, setVersion] = useState("");
+
+  useEffect(() => {
+    getVersion().then(setVersion, console.error);
+  }, []);
 
   useEffect(() => {
     void win.isMaximized().then(setMaximized);
@@ -21,9 +28,11 @@ export function TitleBar() {
       <div className="brand" data-tauri-drag-region>
         <Logo size={18} />
         <span data-tauri-drag-region>Media Hub</span>
-        <span className="brand-version" data-tauri-drag-region>
-          5.0
-        </span>
+        {version && (
+          <span className="brand-version" data-tauri-drag-region>
+            {version}
+          </span>
+        )}
       </div>
       <div className="window-controls">
         <button title={t("window.minimize")} onClick={() => void win.minimize()}>
