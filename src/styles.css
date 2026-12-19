@@ -3624,6 +3624,26 @@ html.player-mode body {
   color: var(--accent);
   border-color: var(--accent);
 }
+.cal-following {
+  margin-top: 22px;
+}
+.cal-following ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cal-following-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cal-following-head h3 {
+  margin: 4px 0 4px;
+}
+.cal-following .hint {
+  margin: 0 0 8px;
+}
 .stat-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));

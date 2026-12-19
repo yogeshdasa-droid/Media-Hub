@@ -578,7 +578,16 @@
     "watched": "Watched",
     "onDisk": "On disk",
     "empty": "None of your series air in the coming weeks.",
-    "hint": "Ongoing series refresh every 3 days when scanning."
+    "hint": "Ongoing series refresh every 3 days when scanning.",
+    "following": "Your airing series",
+    "follow": "Follow a series",
+    "followHint": "Search any series, even one you don't have, to know when its episodes come out. It goes to Pending and you get a notice when an episode airs.",
+    "noDate": "No date yet",
+    "inDays_one": "in {{count}} day",
+    "inDays_other": "in {{count}} days",
+    "pendingTag": "Following",
+    "early_one": "{{count}} episode that hasn't aired yet is already on your disk.",
+    "early_other": "{{count}} episodes that haven't aired yet are already on your disk."
   },
   "stats": {
     "title": "Statistics",

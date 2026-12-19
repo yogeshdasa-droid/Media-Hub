@@ -275,8 +275,12 @@ pub fn list_items(conn: &Connection, cache_dir: &Path) -> Result<Vec<ItemSummary
     for it in items.iter_mut().filter(|i| i.kind == "series") {
         it.next_air = conn
             .query_row(
-                "SELECT season, episode, air_date, title FROM episodes
-                 WHERE item_id = ?1 AND season > 0 AND air_date > date('now') ORDER BY air_date, season, episode LIMIT 1",
+                // El próximo que se emite y que aún no tienes (a veces el archivo llega antes del estreno).
+                "SELECT e.season, e.episode, e.air_date, e.title FROM episodes e
+                 WHERE e.item_id = ?1 AND e.season > 0 AND e.air_date > date('now', 'localtime')
+                   AND NOT EXISTS (SELECT 1 FROM files f WHERE f.item_id = e.item_id AND f.season = e.season
+                                     AND e.episode BETWEEN f.episode AND COALESCE(f.episode_end, f.episode))
+                 ORDER BY e.air_date, e.season, e.episode LIMIT 1",
                 [it.id],
                 |r| Ok(NextAir { season: r.get(0)?, episode: r.get(1)?, air_date: r.get(2)?, title: r.get(3)? }),
             )

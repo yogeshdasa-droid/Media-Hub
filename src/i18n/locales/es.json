@@ -578,7 +578,16 @@
     "watched": "Visto",
     "onDisk": "En disco",
     "empty": "No hay estrenos de tus series en las próximas semanas.",
-    "hint": "Las series en emisión se actualizan cada 3 días al escanear."
+    "hint": "Las series en emisión se actualizan cada 3 días al escanear.",
+    "following": "Tus series en emisión",
+    "follow": "Seguir una serie",
+    "followHint": "Busca cualquier serie, aunque no la tengas, para saber cuándo salen sus episodios. Se guarda en Pendientes y te avisa cuando se estrena un episodio.",
+    "noDate": "Sin fecha todavía",
+    "inDays_one": "en {{count}} día",
+    "inDays_other": "en {{count}} días",
+    "pendingTag": "Siguiendo",
+    "early_one": "{{count}} episodio que aún no se ha estrenado ya lo tienes en disco.",
+    "early_other": "{{count}} episodios que aún no se han estrenado ya los tienes en disco."
   },
   "stats": {
     "title": "Estadísticas",
