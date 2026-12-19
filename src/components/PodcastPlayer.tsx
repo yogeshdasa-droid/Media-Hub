@@ -261,31 +261,59 @@ function useFloating(active: boolean) {
     return () => window.removeEventListener("resize", onResize);
   }, [active]);
 
+  // Se arrastra también desde el título (es un botón): solo cuenta como arrastre al mover unos píxeles,
+  // y entonces el clic que viene detrás se anula. Los botones de acciones nunca arrastran.
   const track = (e: ReactPointerEvent, apply: (dx: number, dy: number, start: Rect) => Rect) => {
     if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest("button")) return;
-    e.preventDefault();
+    if ((e.target as HTMLElement).closest(".pod-bar-actions button")) return;
     const el = e.currentTarget as HTMLElement;
-    el.setPointerCapture(e.pointerId);
+    const id = e.pointerId;
     const start = rectRef.current;
     const sx = e.clientX;
     const sy = e.clientY;
     let last = start;
-    setBusy(true);
+    let dragging = false;
+    const begin = () => {
+      dragging = true;
+      try {
+        el.setPointerCapture(id);
+      } catch {
+        /* el puntero ya se soltó */
+      }
+      setBusy(true);
+    };
+    // La esquina de cambiar tamaño no es un clic: arrastra desde el primer momento.
+    if (!(e.target as HTMLElement).closest("button")) {
+      e.preventDefault();
+      begin();
+    }
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      if (!dragging) {
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
+        begin();
+      }
       last = clampRect(apply(ev.clientX - sx, ev.clientY - sy, start));
       setRect(last);
     };
-    const up = () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      el.removeEventListener("pointercancel", up);
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      if (!dragging) return;
       setBusy(false);
       commit(last);
+      const swallow = (c: MouseEvent) => {
+        c.stopPropagation();
+        c.preventDefault();
+      };
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      window.setTimeout(() => window.removeEventListener("click", swallow, true), 0);
     };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", up);
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
   };
 
   return {

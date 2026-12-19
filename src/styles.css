@@ -4513,12 +4513,26 @@ html.player-mode body {
   top: 0;
   left: 28px;
   right: 0;
-  height: 26px;
+  height: 34px;
   z-index: 2;
   cursor: grab;
   background: linear-gradient(rgba(0, 0, 0, 0.55), transparent);
   opacity: 0;
   transition: opacity 0.2s;
+}
+/* Asa visible en el centro del borde de arriba */
+.pod-drag-top::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: calc(50% - 14px - 22px);
+  width: 44px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.75);
+}
+.pod-player-wrap.float .pod-bar-text {
+  cursor: grab;
 }
 .pod-resize {
   position: absolute;
