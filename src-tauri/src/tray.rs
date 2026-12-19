@@ -50,7 +50,7 @@ fn flag(settings: &HashMap<String, String>, key: &str) -> bool {
 // Icono del área de notificación
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let (show, quit) = desktop(app).labels.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(("Series Hub".into(), "Salir".into()));
+    let (show, quit) = desktop(app).labels.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(("Media Hub".into(), "Salir".into()));
     Menu::with_items(
         app,
         &[
@@ -65,7 +65,7 @@ fn create_tray(app: &AppHandle) -> Result<()> {
     let icon = app.default_window_icon().cloned().ok_or_else(|| anyhow!("sin icono"))?;
     TrayIconBuilder::with_id(TRAY)
         .icon(icon)
-        .tooltip("Series Hub")
+        .tooltip("Media Hub")
         .menu(&menu(app)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id().as_ref() {
@@ -261,7 +261,9 @@ pub fn playback_ended(app: &AppHandle) {
 // Iniciar con Windows: valor en `HKCU\...\Run` (solo para este usuario, sin pedir administrador).
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_VALUE: &str = "Series Hub";
+const RUN_VALUE: &str = "Media Hub";
+/// El nombre de antes (Series Hub, hasta la 5.5): se cambia por el nuevo.
+const OLD_RUN_VALUE: &str = "Series Hub";
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -272,8 +274,12 @@ fn autostart_command() -> Result<String> {
 }
 
 fn read_run() -> Option<String> {
+    read_run_value(RUN_VALUE)
+}
+
+fn read_run_value(name: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-    let (key, value) = (wide(RUN_KEY), wide(RUN_VALUE));
+    let (key, value) = (wide(RUN_KEY), wide(name));
     let mut buf = vec![0u16; 2048];
     let mut size = (buf.len() * 2) as u32;
     // SAFETY: cadenas terminadas en 0 y un búfer del tamaño que se indica.
@@ -299,8 +305,16 @@ pub fn autostart_enabled() -> bool {
     read_run().is_some()
 }
 
+fn delete_run_value(name: &str) {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW};
+    let (key, value) = (wide(RUN_KEY), wide(name));
+    // SAFETY: cadenas terminadas en 0.
+    unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr()) };
+}
+
 pub fn set_autostart(on: bool) -> Result<()> {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
+    delete_run_value(OLD_RUN_VALUE);
     let (key, value) = (wide(RUN_KEY), wide(RUN_VALUE));
     // SAFETY: cadenas terminadas en 0; el dato es la cadena con su 0 final.
     let rc = unsafe {
@@ -325,6 +339,13 @@ pub fn set_autostart(on: bool) -> Result<()> {
 pub fn refresh_autostart() {
     // En desarrollo no: apuntaría al ejecutable de pruebas.
     if cfg!(debug_assertions) {
+        return;
+    }
+    // Apuntado con el nombre de antes: se pasa al nuevo.
+    if read_run_value(OLD_RUN_VALUE).is_some() {
+        if let Err(e) = set_autostart(true) {
+            eprintln!("[autostart] {e:#}");
+        }
         return;
     }
     if let (Some(current), Ok(wanted)) = (read_run(), autostart_command())

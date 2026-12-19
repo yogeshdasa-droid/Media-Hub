@@ -2,8 +2,8 @@
 //! reparto, historial con notas, Pendientes, por dónde ibas y las pistas elegidas en el reproductor, y su
 //! caché de imágenes. La base de datos de K-Movies solo se lee.
 //!
-//! Los ids se desplazan (para no chocar con lo que ya haya en Series Hub); carpetas y personas se
-//! emparejan por ruta y por id de TMDb. Solo se hace si aún no hay películas en Series Hub.
+//! Los ids se desplazan (para no chocar con lo que ya haya en Media Hub); carpetas y personas se
+//! emparejan por ruta y por id de TMDb. Solo se hace si aún no hay películas en Media Hub.
 
 use anyhow::{Result, anyhow, bail};
 use rusqlite::Connection;

@@ -360,7 +360,7 @@ pub fn open(app: &AppHandle, r: Resolved) -> Result<()> {
     }
 
     let controls = media_controls(app, &r, hwnd, &session);
-    let tracker = Tracker::begin(app, &r, "Series Hub".into(), true, Some(label.clone()));
+    let tracker = Tracker::begin(app, &r, "Media Hub".into(), true, Some(label.clone()));
     let context = Context { label, item_id: r.item_id, file_id: r.file_id, prefs: file_prefs, general, hwnd, controls };
     let app = app.clone();
     std::thread::spawn(move || event_loop(app, mpv, session, tracker, context));

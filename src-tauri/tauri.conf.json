@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Series Hub",
-  "mainBinaryName": "SeriesHub",
-  "version": "5.4.0",
+  "productName": "Media Hub",
+  "mainBinaryName": "MediaHub",
+  "version": "5.5.0",
   "identifier": "com.serieshub.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -15,7 +15,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Series Hub",
+        "title": "Media Hub",
         "width": 1400,
         "height": 880,
         "minWidth": 900,

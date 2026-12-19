@@ -17,6 +17,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/008_klog_identify.sql"),
     include_str!("../migrations/009_series.sql"),
     include_str!("../migrations/010_episode_links.sql"),
+    include_str!("../migrations/011_podcasts.sql"),
+    include_str!("../migrations/012_podcast_channels.sql"),
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -787,7 +789,7 @@ mod tests {
         assert_eq!(next(&conn), Some(10));
     }
 
-    /// Con una copia de la base de datos real de Series Hub: `cargo test real_db -- --ignored --nocapture`.
+    /// Con una copia de la base de datos real de Media Hub: `cargo test real_db -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn real_db_queries() {

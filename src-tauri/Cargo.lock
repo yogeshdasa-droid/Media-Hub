@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "kmovies"
-version = "5.4.0"
+version = "5.5.0"
 dependencies = [
  "anyhow",
  "csv",

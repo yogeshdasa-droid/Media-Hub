@@ -2,7 +2,7 @@ import type { Item } from "./api";
 
 export type View = "library" | "series" | "pending" | "watched";
 
-export const VIEWS: View[] = ["library", "series", "pending", "watched"];
+export const VIEWS: View[] = ["series", "library", "pending", "watched"];
 
 export type SortKey =
   | "title"

@@ -102,6 +102,57 @@ export interface CalendarEntry {
   watched: boolean;
 }
 
+/** Un episodio de un podcast (un vídeo de su lista de YouTube). */
+export interface PodcastEpisode {
+  videoId: string;
+  position: number;
+  title: string;
+  description: string | null;
+  published: string | null;
+  /** Segundos. */
+  duration: number | null;
+  /** Segundos vistos (para continuar). */
+  progress: number;
+  watchedAt: string | null;
+  isNew: boolean;
+}
+
+/** Podcast que acompaña a una serie o película: una lista de YouTube. */
+export interface Podcast {
+  id: number;
+  listId: string;
+  title: string;
+  author: string | null;
+  description: string | null;
+  cover: string | null;
+  /** La serie o película a la que acompaña. */
+  itemId: number | null;
+  /** El canal del que viene (si se abrió desde un canal). */
+  channelId: number | null;
+  refreshedAt: string | null;
+  episodes: PodcastEpisode[];
+}
+
+/** Una lista de un canal de YouTube. */
+export interface ChannelList {
+  listId: string;
+  title: string;
+  thumb: string | null;
+  videos: number | null;
+  /** El podcast, si ya se ha abierto. */
+  podcastId: number | null;
+}
+
+/** Canal de YouTube: todas sus listas, para elegir cuál ver. */
+export interface Channel {
+  id: number;
+  path: string;
+  title: string;
+  avatar: string | null;
+  description: string | null;
+  lists: ChannelList[];
+}
+
 export interface SubResult {
   fileId: number;
   name: string;
@@ -376,6 +427,19 @@ export const api = {
   watchProviders: (id: number, region: string) => invoke<WatchProviders | null>("watch_providers", { id, region }),
   linkPlaylist: (id: number, season: number, url: string) => invoke<number>("link_playlist", { id, season, url }),
   unlinkPlaylist: (id: number, season: number) => invoke<void>("unlink_playlist", { id, season }),
+  listPodcasts: () => invoke<Podcast[]>("list_podcasts"),
+  listChannels: () => invoke<Channel[]>("list_channels"),
+  addChannel: (url: string) => invoke<number>("add_channel", { url }),
+  refreshChannel: (id: number) => invoke<void>("refresh_channel", { id }),
+  removeChannel: (id: number) => invoke<void>("remove_channel", { id }),
+  openChannelList: (channelId: number, listId: string) => invoke<number>("open_channel_list", { channelId, listId }),
+  addPodcast: (url: string) => invoke<number>("add_podcast", { url }),
+  refreshPodcasts: (force: boolean) => invoke<number>("refresh_podcasts", { force }),
+  removePodcast: (id: number) => invoke<void>("remove_podcast", { id }),
+  setPodcastItem: (id: number, itemId: number | null) => invoke<void>("set_podcast_item", { id, itemId }),
+  podcastProgress: (id: number, video: string, seconds: number, duration: number | null) =>
+    invoke<void>("podcast_progress", { id, video, seconds, duration }),
+  podcastWatched: (id: number, video: string | null, value: boolean) => invoke<void>("podcast_watched", { id, video, value }),
   searchSubtitles: (fileId: number, languages: string) => invoke<SubResult[]>("search_subtitles", { fileId, languages }),
   downloadSubtitle: (fileId: number, subFileId: number, language: string) =>
     invoke<string>("download_subtitle", { fileId, subFileId, language }),

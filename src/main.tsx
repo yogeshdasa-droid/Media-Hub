@@ -118,6 +118,6 @@ async function boot() {
 boot().catch((e) => {
   console.error(e);
   document.body.style.cssText = "color:#eee;font:14px system-ui;padding:24px";
-  document.body.textContent = `Series Hub: ${String(e)}`;
+  document.body.textContent = `Media Hub: ${String(e)}`;
   void getCurrentWindow().show();
 });

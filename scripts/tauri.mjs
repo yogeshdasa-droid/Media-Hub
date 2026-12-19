@@ -1,5 +1,5 @@
 // `npm run tauri …`: lanza la CLI de Tauri y, después de un `build` que sale bien, copia el
-// ejecutable portable (SeriesHub.exe, con todo dentro) a la carpeta `bin` del proyecto.
+// ejecutable portable (MediaHub.exe, con todo dentro) a la carpeta `bin` del proyecto.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -16,11 +16,11 @@ if (status !== 0) process.exit(status ?? 1);
 if (args[0] === "build") {
   // `--debug` deja el ejecutable en `debug` en vez de `release`.
   const profile = args.includes("--debug") || args.includes("-d") ? "debug" : "release";
-  const exe = join(root, "src-tauri", "target", profile, "SeriesHub.exe");
+  const exe = join(root, "src-tauri", "target", profile, "MediaHub.exe");
   if (existsSync(exe)) {
     const bin = join(root, "bin");
     mkdirSync(bin, { recursive: true });
-    copyFileSync(exe, join(bin, "SeriesHub.exe"));
-    console.log(`\nCopiado a ${join(bin, "SeriesHub.exe")}`);
+    copyFileSync(exe, join(bin, "MediaHub.exe"));
+    console.log(`\nCopiado a ${join(bin, "MediaHub.exe")}`);
   }
 }

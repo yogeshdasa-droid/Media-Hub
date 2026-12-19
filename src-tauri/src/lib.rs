@@ -10,6 +10,7 @@ mod library;
 mod mpv;
 mod parse;
 mod playback;
+mod podcasts;
 mod player;
 mod players;
 mod scanner;
@@ -379,6 +380,136 @@ fn backup_now(state: State<AppState>) -> CmdResult<String> {
     let conn = state.db();
     let dir = extras::backup_dir(&conn);
     extras::backup(&conn, &dir).map(|p| p.to_string_lossy().into_owned()).map_err(err)
+}
+
+#[tauri::command]
+fn list_channels(state: State<AppState>) -> CmdResult<Vec<podcasts::Channel>> {
+    podcasts::channels(&state.db()).map_err(err)
+}
+
+/// Añade (o vuelve a leer) un canal de YouTube con todas sus listas.
+#[tauri::command]
+async fn add_channel(state: State<'_, AppState>, url: String) -> CmdResult<i64> {
+    let path = podcasts::channel_path(&url).ok_or("bad_channel")?;
+    let feed = podcasts::fetch_channel(&state.http, &path).await.map_err(err)?;
+    podcasts::save_channel(&state.db(), &path, &feed).map_err(err)
+}
+
+#[tauri::command]
+async fn refresh_channel(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
+    let path: String = state
+        .db()
+        .query_row("SELECT path FROM podcast_channels WHERE id = ?1", [id], |r| r.get(0))
+        .map_err(err)?;
+    let feed = podcasts::fetch_channel(&state.http, &path).await.map_err(err)?;
+    podcasts::save_channel(&state.db(), &path, &feed).map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn remove_channel(state: State<AppState>, id: i64) -> CmdResult<()> {
+    state.db().execute("DELETE FROM podcast_channels WHERE id = ?1", [id]).map_err(err)?;
+    Ok(())
+}
+
+/// Abre una lista de un canal: la primera vez se lee de YouTube y pasa a ser un podcast. Devuelve su id.
+#[tauri::command]
+async fn open_channel_list(state: State<'_, AppState>, channel_id: i64, list_id: String) -> CmdResult<i64> {
+    use rusqlite::OptionalExtension;
+    let existing: Option<i64> = state
+        .db()
+        .query_row("SELECT id FROM podcasts WHERE list_id = ?1", [&list_id], |r| r.get(0))
+        .optional()
+        .map_err(err)?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    let feed = podcasts::fetch(&state.http, &list_id).await.map_err(err)?;
+    Ok(podcasts::save(&state.db(), &list_id, &feed, Some(channel_id)).map_err(err)?.0)
+}
+
+#[tauri::command]
+fn list_podcasts(state: State<AppState>) -> CmdResult<Vec<podcasts::Podcast>> {
+    podcasts::list(&state.db()).map_err(err)
+}
+
+/// Añade un podcast (una lista de YouTube) y lo enlaza con la serie o película a la que acompaña.
+#[tauri::command]
+async fn add_podcast(state: State<'_, AppState>, url: String) -> CmdResult<i64> {
+    let list = youtube::list_id(&url).ok_or("bad_playlist")?;
+    let feed = podcasts::fetch(&state.http, &list).await.map_err(err)?;
+    let conn = state.db();
+    let (id, _) = podcasts::save(&conn, &list, &feed, None).map_err(err)?;
+    if let Some(item) = podcasts::guess_item(&conn, &feed.title).map_err(err)? {
+        conn.execute("UPDATE podcasts SET item_id = ?2 WHERE id = ?1 AND item_id IS NULL", rusqlite::params![id, item])
+            .map_err(err)?;
+    }
+    Ok(id)
+}
+
+/// Busca episodios nuevos (todos con `force`; si no, los que llevan horas sin mirarse). Devuelve cuántos hay.
+#[tauri::command]
+async fn refresh_podcasts(state: State<'_, AppState>, force: bool) -> CmdResult<usize> {
+    // Canales sin leer todavía (o de hace más de un día): sus listas.
+    let channels: Vec<(i64, String)> = {
+        let conn = state.db();
+        let mut stmt = conn
+            .prepare("SELECT id, path FROM podcast_channels WHERE ?1 OR refreshed_at IS NULL OR refreshed_at < datetime('now', '-1 day')")
+            .map_err(err)?;
+        let rows = stmt.query_map([force], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)?
+    };
+    for (_, path) in channels {
+        if let Ok(feed) = podcasts::fetch_channel(&state.http, &path).await {
+            podcasts::save_channel(&state.db(), &path, &feed).map_err(err)?;
+        }
+    }
+    let due = podcasts::stale(&state.db(), force).map_err(err)?;
+    let mut new = 0;
+    let mut failed = None;
+    for (id, list) in due {
+        match podcasts::fetch(&state.http, &list).await {
+            Ok(feed) => {
+                let conn = state.db();
+                new += podcasts::save(&conn, &list, &feed, None).map_err(err)?.1;
+                if let Some(item) = podcasts::guess_item(&conn, &feed.title).map_err(err)? {
+                    conn.execute("UPDATE podcasts SET item_id = ?2 WHERE id = ?1 AND item_id IS NULL", rusqlite::params![id, item])
+                        .map_err(err)?;
+                }
+            }
+            Err(e) => failed = Some(e.to_string()),
+        }
+    }
+    match failed {
+        Some(e) if force && new == 0 => Err(e),
+        _ => Ok(new),
+    }
+}
+
+#[tauri::command]
+fn remove_podcast(state: State<AppState>, id: i64) -> CmdResult<()> {
+    state.db().execute("DELETE FROM podcasts WHERE id = ?1", [id]).map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_podcast_item(state: State<AppState>, id: i64, item_id: Option<i64>) -> CmdResult<()> {
+    state
+        .db()
+        .execute("UPDATE podcasts SET item_id = ?2 WHERE id = ?1", rusqlite::params![id, item_id])
+        .map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn podcast_progress(state: State<AppState>, id: i64, video: String, seconds: i64, duration: Option<i64>) -> CmdResult<()> {
+    podcasts::set_progress(&state.db(), id, &video, seconds, duration).map_err(err)
+}
+
+/// Marca un episodio (o, sin `video`, el podcast entero) como visto o no visto.
+#[tauri::command]
+fn podcast_watched(state: State<AppState>, id: i64, video: Option<String>, value: bool) -> CmdResult<()> {
+    podcasts::set_watched(&state.db(), id, video.as_deref(), value).map_err(err)
 }
 
 #[tauri::command]
@@ -823,7 +954,7 @@ fn move_old_data_dir() -> Option<PathBuf> {
     }
 }
 
-/// Primer arranque de Series Hub: copia de K-Movies (si está instalado) la clave de TMDb, los idiomas
+/// Primer arranque de Media Hub: copia de K-Movies (si está instalado) la clave de TMDb, los idiomas
 /// y las preferencias del reproductor y los subtítulos. No toca la base de datos de K-Movies.
 fn import_kmovies_settings(conn: &Connection) {
     if db::setting(conn, "importedFromKmovies").ok().flatten().is_some() {
@@ -854,7 +985,7 @@ async fn check_update(app: AppHandle, state: State<'_, AppState>) -> CmdResult<O
     updater::check(&state.http, &current).await.map_err(err)
 }
 
-/// Descarga e instala la actualización y reinicia Series Hub (se cierran las películas abiertas,
+/// Descarga e instala la actualización y reinicia Media Hub (se cierran las películas abiertas,
 /// que guardan por dónde ibas).
 #[tauri::command]
 async fn install_update(app: AppHandle, state: State<'_, AppState>, update: updater::Update) -> CmdResult<()> {
@@ -869,7 +1000,7 @@ async fn install_update(app: AppHandle, state: State<'_, AppState>, update: upda
 }
 
 /// Una vez: si K-Movies está instalado y aquí aún no hay películas, se trae su biblioteca (así
-/// Series Hub sustituye a K-Movies sin perder lo visto, las notas ni Pendientes).
+/// Media Hub sustituye a K-Movies sin perder lo visto, las notas ni Pendientes).
 fn import_kmovies_library(conn: &Connection, cache_dir: &Path) {
     if db::setting(conn, "kmoviesLibraryImported").ok().flatten().is_some() {
         return;
@@ -948,7 +1079,7 @@ pub fn run() {
             import_kmovies_settings(&conn);
             import_kmovies_library(&conn, &cache_dir);
             let http = reqwest::Client::builder()
-                .user_agent(concat!("SeriesHub/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("MediaHub/", env!("CARGO_PKG_VERSION")))
                 .timeout(std::time::Duration::from_secs(30))
                 .build()?;
             app.manage(AppState {
@@ -1006,6 +1137,18 @@ pub fn run() {
             watch_providers,
             link_playlist,
             unlink_playlist,
+            list_podcasts,
+            list_channels,
+            add_channel,
+            refresh_channel,
+            remove_channel,
+            open_channel_list,
+            add_podcast,
+            refresh_podcasts,
+            remove_podcast,
+            set_podcast_item,
+            podcast_progress,
+            podcast_watched,
             recommendations,
             watch_stats,
             calendar,

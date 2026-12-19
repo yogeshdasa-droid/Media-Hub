@@ -371,7 +371,7 @@ fn pending(conn: &Connection) -> bool {
 
 /// Si está configurado: lo que cambia aquí se manda al momento (se mira cada 2 s) y lo de K-Log se trae cada 30 s.
 /// Si falla, no se reintenta hasta pasados 30 s. Los errores quedan en el ajuste klogError (los enseña Ajustes → K-Log).
-#[allow(dead_code)] // Series Hub no sincroniza con K-Log.
+#[allow(dead_code)] // Media Hub no sincroniza con K-Log.
 pub fn start(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {

@@ -26,6 +26,9 @@ import { Toasts } from "./components/Toasts";
 import { Toolbar } from "./components/Toolbar";
 import { Trailer } from "./components/Trailer";
 import { Welcome } from "./components/Welcome";
+import { Podcasts } from "./components/Podcasts";
+import { PodcastPlayer, PodcastPlayerBoundary } from "./components/PodcastPlayer";
+import { usePodcasts } from "./podcasts";
 import { useContinueItems, useShowContinue, useVisibleItems } from "./hooks";
 import { useStore } from "./store";
 import { useTheme } from "./theme";
@@ -49,6 +52,8 @@ export default function App() {
   const continueItems = useContinueItems();
   const showContinue = useShowContinue() && continueItems.length > 0;
   const historyMode = useStore((s) => s.view === "watched" && s.watchedMode === "history");
+  const podcastsOpen = usePodcasts((s) => s.open);
+  const podcastPlaying = usePodcasts((s) => s.playing);
   useTheme(theme);
   // El menú del icono de notificación, en el idioma de la interfaz.
   useEffect(syncTray, [i18n.language]);
@@ -79,6 +84,22 @@ export default function App() {
       }),
     ];
     void api.listTransfers().then(setTransfers);
+    // Podcasts: se cargan y, al rato, se buscan episodios nuevos (como mucho cada 6 horas).
+    const podcasts = usePodcasts.getState();
+    const refreshPodcasts = () =>
+      void api
+        .refreshPodcasts(false)
+        .then(() => usePodcasts.getState().load())
+        .catch(console.error);
+    // Uno recién añadido sin episodios todavía se lee enseguida; el resto, al rato.
+    void podcasts
+      .load()
+      .then(() => {
+        const { list, channels } = usePodcasts.getState();
+        if (list.some((p) => !p.episodes.length) || channels.some((c) => !c.lists.length)) refreshPodcasts();
+      })
+      .catch(console.error);
+    const podcastTimer = window.setTimeout(refreshPodcasts, 8000);
     void api.nowPlaying().then(setPlaying);
     // Se enseña la ventana (arranca oculta para evitar el destello blanco), salvo al iniciar minimizado.
     void api.mainReady();
@@ -111,10 +132,11 @@ export default function App() {
       window.removeEventListener("keydown", onKey);
       window.clearTimeout(updateTimer);
       window.clearTimeout(subsTimer);
+      window.clearTimeout(podcastTimer);
     };
   }, []);
 
-  const showWelcome = (view === "library" || view === "series") && !hasLibraries;
+  const showWelcome = !podcastsOpen && (view === "library" || view === "series") && !hasLibraries;
   const addToList = () =>
     useStore.getState().openDialog({ kind: "search", mode: view === "watched" ? "watched" : "pending", query });
 
@@ -124,9 +146,11 @@ export default function App() {
       <TitleBar />
       <Toolbar ref={searchRef} />
       <div className="body">
-        <AnimatePresence initial={false}>{filtersOpen && !showWelcome && <FilterPanel key="filters" />}</AnimatePresence>
+        <AnimatePresence initial={false}>{filtersOpen && !showWelcome && !podcastsOpen && <FilterPanel key="filters" />}</AnimatePresence>
         <main className="content">
-          {showWelcome ? (
+          {podcastsOpen ? (
+            <Podcasts />
+          ) : showWelcome ? (
             <Welcome />
           ) : (
             <>
@@ -164,6 +188,9 @@ export default function App() {
         {choice && <ChoiceDialog key="choice" choice={choice} />}
         {menu && <ContextMenu key={`menu${menu.x},${menu.y}`} menu={menu} />}
       </AnimatePresence>
+      <PodcastPlayerBoundary>
+        <AnimatePresence>{podcastPlaying && <PodcastPlayer key="podcast-player" playing={podcastPlaying} />}</AnimatePresence>
+      </PodcastPlayerBoundary>
       <AnimatePresence>
         {dragging && hasLibraries && (
           <motion.div className="drop-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>

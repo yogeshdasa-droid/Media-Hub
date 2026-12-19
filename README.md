@@ -1,6 +1,6 @@
-# 📺 Series Hub
+# 📺 Media Hub
 
-> **Series Hub** es una versión de [K-Movies](https://github.com/Kobayashi82/K-Movies) (de Kobayashi82) con soporte para **series**. Todo el mérito de la base es de su autor. Es una app aparte (`SeriesHub.exe`, datos en
+> **Media Hub** (antes *Series Hub*; desde la 5.5 también tiene podcasts) es una versión de [K-Movies](https://github.com/Kobayashi82/K-Movies) (de Kobayashi82) con soporte para **series**. Todo el mérito de la base es de su autor. Es una app aparte (`MediaHub.exe`, datos en
 > `%LOCALAPPDATA%\serieshub`), así que no toca la biblioteca de K-Movies; la primera vez copia de K-Movies la clave de
 > TMDb y las preferencias del reproductor. Sin sincronización con K-Log.
 >
@@ -28,6 +28,14 @@
 >   rachas, horas por mes, series más vistas).
 > - **Recomendaciones** de TMDb en cada ficha, con un clic para añadirlas a Pendientes.
 > - **Copia de seguridad** diaria de la base de datos (por defecto en `G:\Series Hub Backup`, se guardan 14).
+> - **Podcasts** de tus series y películas: se pega el enlace de una lista de YouTube (p. ej. el podcast oficial de
+>   *Alien: Earth*) y se enlaza sola con la serie de la biblioteca. Portada, episodios con duración, fecha y
+>   descripción, "Continuar · Ep. 3", visto/no visto, aviso de episodios nuevos y aviso de **spoiler** si aún no has
+>   visto el episodio de la serie del que hablan. En la ficha, botón **Podcast oficial**; en el podcast, **Ver serie**.
+>   Se ven en el reproductor de YouTube de la app, que recuerda por dónde vas, pasa al siguiente al acabar y se puede
+>   hacer pequeño para seguir escuchando mientras navegas. No descarga nada.
+> - **Canales de YouTube**: se pega el enlace de un canal y salen todas sus listas en cuadrícula (con buscador); la que
+>   se abre pasa a verse como un podcast más. Busca listas nuevas una vez al día.
 
 ---
 

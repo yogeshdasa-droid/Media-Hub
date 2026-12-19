@@ -20,7 +20,7 @@ export function TitleBar() {
     <header className="titlebar" data-tauri-drag-region>
       <div className="brand" data-tauri-drag-region>
         <Logo size={18} />
-        <span data-tauri-drag-region>Series Hub</span>
+        <span data-tauri-drag-region>Media Hub</span>
         <span className="brand-version" data-tauri-drag-region>
           5.0
         </span>

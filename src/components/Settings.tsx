@@ -551,7 +551,7 @@ export function Settings() {
 
             <Section id="about" title={t("settings.about")}>
               <p className="hint">
-                Series Hub {info?.version} · {t("settings.dataFolder")}:{" "}
+                Media Hub {info?.version} · {t("settings.dataFolder")}:{" "}
                 <button className="link-btn inline path-link" onClick={() => void api.openFolder("data")}>
                   {info?.dataDir}
                 </button>

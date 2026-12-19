@@ -1,5 +1,6 @@
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
+  Mic,
   ArrowRightLeft,
   Bookmark,
   BookmarkCheck,
@@ -20,12 +21,13 @@ import {
   Unlink,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { deleteFile, deleteMovie, errorText, playLabel, transferFile, unmarkWatched } from "../actions";
 import { api, cachedTmdbImage, episodeCode, fileUrl, parseDbDate, type Item, type ItemDetail } from "../api";
 import { useNowPlaying, useWheelScrollX } from "../hooks";
 import { useStore } from "../store";
+import { podcastTitle, usePodcasts } from "../podcasts";
 import {
   displayName,
   formatClock,
@@ -72,6 +74,8 @@ export function Detail({ item }: { item: Item }) {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const { openDialog, setTrailer } = useStore.getState();
+  const allPodcasts = usePodcasts((s) => s.list);
+  const podcasts = useMemo(() => allPodcasts.filter((p) => p.itemId === item.id), [allPodcasts, item.id]);
 
   // Se recarga también cuando cambia la ficha (p. ej. tras actualizar la información).
   useEffect(() => {
@@ -240,6 +244,21 @@ export function Detail({ item }: { item: Item }) {
                   {t("detail.trailer")}
                 </button>
               )}
+              {podcasts.map((p) => (
+                <button
+                  key={p.id}
+                  className="btn podcast-btn"
+                  onClick={() => {
+                    useStore.getState().select(null);
+                    usePodcasts.getState().show(p.id);
+                  }}
+                  title={podcastTitle(p)}
+                >
+                  <Mic size={18} />
+                  {t("podcasts.official")}
+                  {p.episodes.some((e) => e.isNew && !e.watchedAt) && <span className="dot" />}
+                </button>
+              ))}
               <button
                 className={watched ? "btn toggled" : "btn"}
                 onClick={() => void run(() => (watched ? unmarkWatched(item.id, item.watchCount) : api.setWatched(item.id, true)))}

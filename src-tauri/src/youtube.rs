@@ -29,7 +29,7 @@ pub fn list_id(url: &str) -> Option<String> {
     (url.len() >= 10 && url.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')).then(|| url.to_string())
 }
 
-fn unescape(s: &str) -> String {
+pub fn unescape(s: &str) -> String {
     s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
 }
 

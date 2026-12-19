@@ -1,4 +1,4 @@
-//! Actualizaciones desde las Releases de GitHub. Series Hub es un solo .exe portable, así que no se usa
+//! Actualizaciones desde las Releases de GitHub. Media Hub es un solo .exe portable, así que no se usa
 //! el actualizador de Tauri (pide instalador): se descarga el .exe nuevo junto al actual, se comprueba
 //! su SHA-256 (la huella que da GitHub del archivo subido), se cambia por el que está en marcha
 //! (Windows deja renombrar un .exe abierto) y se reinicia.
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
 const REPO: &str = "yogeshdasa-droid/Series-Hub";
-const ASSET: &str = "SeriesHub.exe";
+const ASSET: &str = "MediaHub.exe";
 
 #[derive(Serialize, serde::Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -70,7 +70,7 @@ pub async fn check(http: &reqwest::Client, current: &str) -> Result<Option<Updat
     }))
 }
 
-/// Descarga e instala la actualización y reinicia Series Hub. El progreso sale como `updating`.
+/// Descarga e instala la actualización y reinicia Media Hub. El progreso sale como `updating`.
 pub async fn install(app: &AppHandle, http: &reqwest::Client, update: &Update) -> Result<()> {
     use futures::StreamExt;
     use sha2::{Digest, Sha256};
@@ -150,7 +150,7 @@ mod tests {
     #[test]
     #[ignore]
     fn real_github_check() {
-        let http = reqwest::Client::builder().user_agent("SeriesHub-test").build().unwrap();
+        let http = reqwest::Client::builder().user_agent("MediaHub-test").build().unwrap();
         tauri::async_runtime::block_on(async {
             let old = check(&http, "5.1.0").await.unwrap();
             println!("desde 5.1.0: {old:?}");
@@ -163,7 +163,7 @@ mod tests {
     fn replace_swaps_and_keeps_old() {
         let dir = std::env::temp_dir().join(format!("serieshub-upd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("SeriesHub.exe");
+        let exe = dir.join("MediaHub.exe");
         let new = exe.with_extension("exe.new");
         std::fs::write(&exe, b"old").unwrap();
         std::fs::write(&new, b"new").unwrap();

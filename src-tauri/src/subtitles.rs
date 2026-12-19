@@ -10,7 +10,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const API: &str = "https://api.opensubtitles.com/api/v1";
-const UA: &str = concat!("SeriesHub v", env!("CARGO_PKG_VERSION"));
+const UA: &str = concat!("MediaHub v", env!("CARGO_PKG_VERSION"));
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
