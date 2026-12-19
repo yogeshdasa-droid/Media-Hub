@@ -4484,10 +4484,84 @@ html.player-mode body {
   transition: background 0.3s;
 }
 .pod-player-wrap.mini {
-  inset: auto 20px 20px auto;
   z-index: 65;
   background: none;
   backdrop-filter: none;
+}
+/* Flotante: se mueve y cambia de tamaño (left/top/width los pone el componente) */
+.pod-player-wrap.float {
+  inset: auto;
+  display: block;
+}
+.pod-player-wrap.float .pod-player {
+  position: relative;
+  width: 100%;
+}
+.pod-player-wrap.float .pod-bar {
+  cursor: grab;
+}
+.pod-player-wrap.busy,
+.pod-player-wrap.busy .pod-bar {
+  cursor: grabbing;
+  user-select: none;
+}
+.pod-player-wrap.busy iframe {
+  pointer-events: none;
+}
+.pod-drag-top {
+  position: absolute;
+  top: 0;
+  left: 28px;
+  right: 0;
+  height: 26px;
+  z-index: 2;
+  cursor: grab;
+  background: linear-gradient(rgba(0, 0, 0, 0.55), transparent);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.pod-resize {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 28px;
+  height: 28px;
+  z-index: 3;
+  cursor: nwse-resize;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0 3px, transparent 3px 6px, rgba(255, 255, 255, 0.55) 6px 8px, transparent 8px);
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.pod-player-wrap.float:hover .pod-drag-top,
+.pod-player-wrap.float:hover .pod-resize,
+.pod-player-wrap.busy .pod-drag-top,
+.pod-player-wrap.busy .pod-resize {
+  opacity: 1;
+}
+/* Panel a la derecha: el contenido se aparta para dejarle sitio */
+.app {
+  --pod-side-w: clamp(340px, 30vw, 560px);
+}
+.pod-player-wrap.side {
+  inset: var(--titlebar-h) 0 0 auto;
+  width: var(--pod-side-w);
+  display: block;
+  background: var(--bg-elev);
+  border-left: 1px solid var(--border);
+}
+.pod-player-wrap.side .pod-player {
+  width: 100%;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
+.app.pod-side-open > .toolbar,
+.app.pod-side-open > .body {
+  margin-right: var(--pod-side-w);
+}
+.app.pod-side-open .detail {
+  right: var(--pod-side-w);
 }
 .pod-player {
   width: min(1280px, 90vw, calc((100vh - 150px) * 16 / 9));
@@ -4497,7 +4571,7 @@ html.player-mode body {
   box-shadow: var(--shadow-lg);
 }
 .mini .pod-player {
-  width: 380px;
+  width: 100%;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65);
 }

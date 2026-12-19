@@ -1,7 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ExternalLink, Maximize2, Minimize2, SkipForward, X } from "lucide-react";
+import { ExternalLink, Maximize2, PanelRight, PictureInPicture2, SkipForward, X } from "lucide-react";
 import { motion } from "motion/react";
-import { Component, useEffect, useRef, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api";
 import { useStore } from "../store";
@@ -16,13 +16,16 @@ export function PodcastPlayer({ playing }: { playing: PodcastPlay }) {
   const { t } = useTranslation();
   // `playing` llega como prop (no del store): al cerrar, el store ya está a null pero el componente sigue
   // montado durante la animación de salida con el último episodio.
-  const mini = usePodcasts((s) => s.mini);
+  const view = usePodcasts((s) => s.view);
+  const mini = view !== "full";
   const podcast = usePodcasts((s) => s.list.find((p) => p.id === playing.podcastId) ?? null);
   const item = useStore((s) => (podcast?.itemId == null ? null : (s.items.find((i) => i.id === podcast.itemId) ?? null)));
   const frame = useRef<HTMLIFrameElement>(null);
   // Guarda ya por dónde vas (al cerrar, sin esperar a la animación).
   const saveNow = useRef<() => void>(() => {});
-  const { stop, setMini, load, play } = usePodcasts.getState();
+  const { stop, setView, load, play } = usePodcasts.getState();
+  const setMini = (small: boolean) => setView(small ? usePodcasts.getState().smallView : "full");
+  const float = useFloating(view === "float");
 
   const index = podcast?.episodes.findIndex((e) => e.videoId === playing.videoId) ?? -1;
   const episode = index >= 0 ? podcast!.episodes[index] : null;
@@ -97,7 +100,7 @@ export function PodcastPlayer({ playing }: { playing: PodcastPlay }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || usePodcasts.getState().mini) return;
+      if (e.key !== "Escape" || usePodcasts.getState().view !== "full") return;
       e.stopImmediatePropagation();
       setMini(true);
     };
@@ -111,7 +114,8 @@ export function PodcastPlayer({ playing }: { playing: PodcastPlay }) {
 
   return (
     <motion.div
-      className={mini ? "pod-player-wrap mini" : "pod-player-wrap"}
+      className={`pod-player-wrap ${view}${mini ? " mini" : ""}${float.busy ? " busy" : ""}`}
+      style={view === "float" ? { left: float.rect.x, top: float.rect.y, width: float.rect.w } : undefined}
       onClick={() => !mini && setMini(true)}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -119,6 +123,7 @@ export function PodcastPlayer({ playing }: { playing: PodcastPlay }) {
     >
       <motion.div
         layout
+        layoutDependency={view}
         className="pod-player"
         onClick={(e) => e.stopPropagation()}
         transition={{ type: "spring", stiffness: 380, damping: 36 }}
@@ -132,7 +137,13 @@ export function PodcastPlayer({ playing }: { playing: PodcastPlay }) {
           allowFullScreen
           referrerPolicy="strict-origin-when-cross-origin"
         />
-        <div className="pod-bar">
+        {view === "float" && (
+          <>
+            <div className="pod-drag-top" onPointerDown={float.startMove} onDoubleClick={float.snap} title={t("podcasts.drag")} />
+            <div className="pod-resize" onPointerDown={float.startResize} title={t("podcasts.resize")} />
+          </>
+        )}
+        <div className="pod-bar" onPointerDown={view === "float" ? float.startMove : undefined} onDoubleClick={view === "float" ? float.snap : undefined}>
           {podcast?.cover && <img className="pod-bar-cover" src={podcast.cover} alt="" />}
           <button
             className="pod-bar-text"
@@ -157,9 +168,21 @@ export function PodcastPlayer({ playing }: { playing: PodcastPlay }) {
                 <ExternalLink size={15} />
               </button>
             )}
-            <button className="icon-btn small" onClick={() => setMini(!mini)} title={t(mini ? "podcasts.expand" : "podcasts.minimize")}>
-              {mini ? <Maximize2 size={15} /> : <Minimize2 size={15} />}
-            </button>
+            {view !== "float" && (
+              <button className="icon-btn small" onClick={() => setView("float")} title={t("podcasts.viewFloat")}>
+                <PictureInPicture2 size={15} />
+              </button>
+            )}
+            {view !== "side" && (
+              <button className="icon-btn small" onClick={() => setView("side")} title={t("podcasts.viewSide")}>
+                <PanelRight size={15} />
+              </button>
+            )}
+            {mini && (
+              <button className="icon-btn small" onClick={() => setView("full")} title={t("podcasts.expand")}>
+                <Maximize2 size={15} />
+              </button>
+            )}
             <button
               className="icon-btn small"
               onClick={() => {
@@ -176,6 +199,120 @@ export function PodcastPlayer({ playing }: { playing: PodcastPlay }) {
       </motion.div>
     </motion.div>
   );
+}
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+}
+
+const RECT_KEY = "podcastPlayerRect";
+const MIN_W = 260;
+const MARGIN = 12;
+/** Alto aproximado de la ventana flotante para un ancho (vídeo 16:9 + barra). */
+const heightFor = (w: number) => (w * 9) / 16 + 54;
+
+function clampRect(r: Rect): Rect {
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const w = Math.round(Math.max(MIN_W, Math.min(r.w, W - MARGIN * 2, ((H - 60) - 54) * (16 / 9))));
+  const h = heightFor(w);
+  return {
+    w,
+    x: Math.round(Math.max(MARGIN, Math.min(r.x, W - w - MARGIN))),
+    y: Math.round(Math.max(MARGIN, Math.min(r.y, H - h - MARGIN))),
+  };
+}
+
+function loadRect(): Rect {
+  try {
+    const r = JSON.parse(localStorage.getItem(RECT_KEY) ?? "");
+    if (typeof r?.x === "number" && typeof r?.y === "number" && typeof r?.w === "number") return clampRect(r);
+  } catch {
+    /* sin guardar todavía */
+  }
+  const w = 420;
+  return clampRect({ w, x: window.innerWidth - w - 20, y: window.innerHeight - heightFor(w) - 20 });
+}
+
+/**
+ * Ventana flotante: se arrastra por la barra (o el borde de arriba), se cambia de tamaño con la esquina,
+ * doble clic la pega a la esquina más cercana. Se acuerda de dónde la dejaste.
+ */
+function useFloating(active: boolean) {
+  const [rect, setRect] = useState<Rect>(loadRect);
+  // Mientras arrastras, el iframe no debe tragarse el ratón.
+  const [busy, setBusy] = useState(false);
+  const rectRef = useRef(rect);
+  rectRef.current = rect;
+
+  const commit = (r: Rect) => {
+    const c = clampRect(r);
+    setRect(c);
+    localStorage.setItem(RECT_KEY, JSON.stringify(c));
+  };
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    const onResize = () => setRect((r) => clampRect(r));
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [active]);
+
+  const track = (e: ReactPointerEvent, apply: (dx: number, dy: number, start: Rect) => Rect) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button")) return;
+    e.preventDefault();
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const start = rectRef.current;
+    const sx = e.clientX;
+    const sy = e.clientY;
+    let last = start;
+    setBusy(true);
+    const move = (ev: PointerEvent) => {
+      last = clampRect(apply(ev.clientX - sx, ev.clientY - sy, start));
+      setRect(last);
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      setBusy(false);
+      commit(last);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+
+  return {
+    rect,
+    busy,
+    startMove: (e: ReactPointerEvent) => track(e, (dx, dy, s) => ({ ...s, x: s.x + dx, y: s.y + dy })),
+    // Esquina de arriba a la izquierda: la de abajo a la derecha se queda quieta.
+    startResize: (e: ReactPointerEvent) =>
+      track(e, (dx, _dy, s) => {
+        const w = Math.max(MIN_W, s.w - dx);
+        const right = s.x + s.w;
+        const bottom = s.y + heightFor(s.w);
+        return { w, x: right - w, y: bottom - heightFor(w) };
+      }),
+    snap: (e: ReactMouseEvent) => {
+      if ((e.target as HTMLElement).closest("button")) return;
+      const r = rectRef.current;
+      const h = heightFor(r.w);
+      const left = r.x + r.w / 2 < window.innerWidth / 2;
+      const top = r.y + h / 2 < window.innerHeight / 2;
+      commit({
+        w: r.w,
+        x: left ? 20 : window.innerWidth - r.w - 20,
+        y: top ? 50 : window.innerHeight - h - 20,
+      });
+    },
+  };
 }
 
 /** Línea de progreso guardado (se actualiza cada vez que se apunta). */

@@ -18,8 +18,10 @@ interface PodcastState {
   /** Canal abierto (su cuadrícula de listas); con `selectedId` de una lista suya, esa lista. */
   channelId: number | null;
   playing: PodcastPlay | null;
-  /** Reproductor en pequeño, en una esquina, para seguir escuchando mientras navegas. */
-  mini: boolean;
+  /** Vista del reproductor: grande, flotante (se mueve y cambia de tamaño) o panel a la derecha. */
+  view: PodcastView;
+  /** Vista a la que vuelve al hacerlo pequeño (flotante o panel). */
+  smallView: Exclude<PodcastView, "full">;
   load: () => Promise<void>;
   show: (podcastId?: number | null) => void;
   hide: () => void;
@@ -27,8 +29,13 @@ interface PodcastState {
   selectChannel: (id: number | null) => void;
   play: (podcastId: number, episode: PodcastEpisode) => void;
   stop: () => void;
-  setMini: (mini: boolean) => void;
+  setView: (view: PodcastView) => void;
 }
+
+export type PodcastView = "full" | "float" | "side";
+
+const SMALL_KEY = "podcastPlayerSmallView";
+const savedSmall = (): Exclude<PodcastView, "full"> => (localStorage.getItem(SMALL_KEY) === "side" ? "side" : "float");
 
 export const usePodcasts = create<PodcastState>((set, get) => ({
   open: false,
@@ -37,7 +44,8 @@ export const usePodcasts = create<PodcastState>((set, get) => ({
   selectedId: null,
   channelId: null,
   playing: null,
-  mini: false,
+  view: "full",
+  smallView: savedSmall(),
   load: async () => {
     const [list, channels] = await Promise.all([api.listPodcasts(), api.listChannels()]);
     let { selectedId, channelId } = get();
@@ -60,10 +68,17 @@ export const usePodcasts = create<PodcastState>((set, get) => ({
   select: (selectedId) =>
     set((s) => ({ selectedId, channelId: s.list.find((x) => x.id === selectedId)?.channelId ?? null })),
   selectChannel: (channelId) => set({ channelId, selectedId: null }),
+  // Si ya suena algo, se queda en la vista que tenga (p. ej. "siguiente" en la flotante no la agranda).
   play: (podcastId, e) =>
-    set({ playing: { podcastId, videoId: e.videoId, start: e.watchedAt ? 0 : Math.max(0, e.progress - 3) }, mini: false }),
-  stop: () => set({ playing: null, mini: false }),
-  setMini: (mini) => set({ mini }),
+    set((s) => ({
+      playing: { podcastId, videoId: e.videoId, start: e.watchedAt ? 0 : Math.max(0, e.progress - 3) },
+      view: s.playing ? s.view : "full",
+    })),
+  stop: () => set({ playing: null, view: "full" }),
+  setView: (view) => {
+    if (view !== "full") localStorage.setItem(SMALL_KEY, view);
+    set((s) => ({ view, smallView: view === "full" ? s.smallView : view }));
+  },
 }));
 
 /** Episodios nuevos sin ver (para el número de la pestaña). */

@@ -54,6 +54,7 @@ export default function App() {
   const historyMode = useStore((s) => s.view === "watched" && s.watchedMode === "history");
   const podcastsOpen = usePodcasts((s) => s.open);
   const podcastPlaying = usePodcasts((s) => s.playing);
+  const podcastSide = usePodcasts((s) => s.playing != null && s.view === "side");
   useTheme(theme);
   // El menú del icono de notificación, en el idioma de la interfaz.
   useEffect(syncTray, [i18n.language]);
@@ -141,7 +142,7 @@ export default function App() {
     useStore.getState().openDialog({ kind: "search", mode: view === "watched" ? "watched" : "pending", query });
 
   return (
-    <div className="app">
+    <div className={podcastSide ? "app pod-side-open" : "app"}>
       <Backdrop items={visible} />
       <TitleBar />
       <Toolbar ref={searchRef} />
