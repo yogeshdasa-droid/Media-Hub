@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
-const REPO: &str = "yogeshdasa-droid/Series-Hub";
+const REPO: &str = "yogeshdasa-droid/Media-Hub";
 const ASSET: &str = "MediaHub.exe";
 
 #[derive(Serialize, serde::Deserialize, Clone, Debug)]
