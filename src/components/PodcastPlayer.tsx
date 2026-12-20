@@ -140,7 +140,9 @@ export function PodcastPlayer({ playing }: { playing: PodcastPlay }) {
         {view === "float" && (
           <>
             <div className="pod-drag-top" onPointerDown={float.startMove} onDoubleClick={float.snap} title={t("podcasts.drag")} />
-            <div className="pod-resize" onPointerDown={float.startResize} title={t("podcasts.resize")} />
+            {(["tl", "tr", "bl", "br"] as const).map((c) => (
+              <div key={c} className={`pod-resize ${c}`} onPointerDown={(e) => float.startResize(e, c)} title={t("podcasts.resize")} />
+            ))}
           </>
         )}
         <div className="pod-bar" onPointerDown={view === "float" ? float.startMove : undefined} onDoubleClick={view === "float" ? float.snap : undefined}>
@@ -320,13 +322,17 @@ function useFloating(active: boolean) {
     rect,
     busy,
     startMove: (e: ReactPointerEvent) => track(e, (dx, dy, s) => ({ ...s, x: s.x + dx, y: s.y + dy })),
-    // Esquina de arriba a la izquierda: la de abajo a la derecha se queda quieta.
-    startResize: (e: ReactPointerEvent) =>
-      track(e, (dx, _dy, s) => {
-        const w = Math.max(MIN_W, s.w - dx);
+    // Desde cualquier esquina; la esquina contraria se queda quieta. Vale mover en horizontal o en vertical.
+    startResize: (e: ReactPointerEvent, corner: "tl" | "tr" | "bl" | "br") =>
+      track(e, (dx, dy, s) => {
+        const left = corner[1] === "l";
+        const top = corner[0] === "t";
+        const byX = left ? -dx : dx;
+        const byY = ((top ? -dy : dy) * 16) / 9;
+        const w = Math.max(MIN_W, s.w + (Math.abs(byX) >= Math.abs(byY) ? byX : byY));
         const right = s.x + s.w;
         const bottom = s.y + heightFor(s.w);
-        return { w, x: right - w, y: bottom - heightFor(w) };
+        return { w, x: left ? right - w : s.x, y: top ? bottom - heightFor(w) : s.y };
       }),
     snap: (e: ReactMouseEvent) => {
       if ((e.target as HTMLElement).closest("button")) return;
