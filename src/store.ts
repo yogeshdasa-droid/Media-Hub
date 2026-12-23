@@ -9,7 +9,7 @@ import {
   type ScanProgress,
   type TransferInfo,
 } from "./api";
-import { emptyFilters, parseFilters, type Filters, type SortKey, type View, SORT_KEYS, VIEWS } from "./filters";
+import { emptyFilters, isView, PAGES, parseFilters, type Filters, type Page, type SortKey, type View, SORT_KEYS, VIEWS } from "./filters";
 
 export type ThemeSetting = "system" | "dark" | "light";
 
@@ -19,8 +19,6 @@ export type WatchedMode = "grid" | "history";
 /** Diálogos que se abren encima de todo. */
 export type Dialog =
   | { kind: "subtitles"; fileId: number; title: string }
-  | { kind: "calendar" }
-  | { kind: "stats" }
   | {
       kind: "search";
       mode: "identify" | "pending" | "watched";
@@ -65,9 +63,15 @@ interface State {
   ready: boolean;
   info: AppInfo | null;
   items: Item[];
+  /** Sube con cada aviso de cambios. Las fichas que no cambian conservan su objeto, así que lo que
+   *  pide datos aparte (la ficha, el historial, el calendario) se recarga mirando esto. */
+  revision: number;
   libraries: Library[];
   settings: Record<string, string>;
 
+  /** Página de la barra lateral. */
+  page: Page;
+  /** La última lista abierta (la de la rejilla y los filtros). */
   view: View;
   query: string;
   sortKey: SortKey;
@@ -94,7 +98,7 @@ interface State {
   refreshItems: () => Promise<void>;
   refreshLibraries: () => Promise<void>;
   setSetting: (key: string, value: string) => void;
-  setView: (view: View) => void;
+  setPage: (page: Page) => void;
   setQuery: (query: string) => void;
   setSort: (key: SortKey, desc: boolean) => void;
   setFilters: (update: (f: Filters) => Filters) => void;
@@ -127,13 +131,36 @@ function persist(key: string, value: string, delay = 0) {
   timers[key] = window.setTimeout(() => void api.setSetting(key, value), delay);
 }
 
+/** ¿Son iguales? Solo para datos que vienen de JSON (textos, números, listas y objetos simples). */
+function equal(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a == null || b == null) return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  const keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every((k) => equal(x[k], y[k]));
+}
+
+/** Las fichas que no han cambiado conservan su objeto (y si no ha cambiado ninguna, la lista entera):
+ *  así un aviso de cambios solo repinta los pósters que de verdad son distintos. */
+function reuseItems(prev: Item[], next: Item[]): Item[] {
+  const byId = new Map(prev.map((i) => [i.id, i]));
+  const items = next.map((n) => {
+    const p = byId.get(n.id);
+    return p && equal(p, n) ? p : n;
+  });
+  return items.length === prev.length && items.every((n, i) => n === prev[i]) ? prev : items;
+}
+
 export const useStore = create<State>((set, get) => ({
   ready: false,
   info: null,
   items: [],
+  revision: 0,
   libraries: [],
   settings: {},
 
+  page: "home",
   view: "library",
   query: "",
   sortKey: "added",
@@ -167,13 +194,16 @@ export const useStore = create<State>((set, get) => ({
     // Sin vista guardada: Series si solo hay carpetas de series.
     const onlySeries = libraries.length > 0 && libraries.every((l) => l.kind === "series");
     const view = VIEWS.includes(settings.view as View) ? (settings.view as View) : onlySeries ? "series" : "library";
+    // Se vuelve a la página en la que se quedó; la primera vez, Inicio.
+    const page = PAGES.includes(settings.page as Page) ? (settings.page as Page) : "home";
     set({
       ready: true,
       info,
       settings,
       items,
       libraries,
-      view,
+      page,
+      view: isView(page) ? page : view,
       sortKey,
       sortDesc: settings.sortDesc ? settings.sortDesc === "true" : true,
       gridSize: Number(settings.gridSize) || 180,
@@ -183,16 +213,23 @@ export const useStore = create<State>((set, get) => ({
     });
   },
 
-  refreshItems: async () => set({ items: await api.listItems() }),
+  refreshItems: async () => {
+    const next = await api.listItems();
+    set((s) => ({ items: reuseItems(s.items, next), revision: s.revision + 1 }));
+  },
   refreshLibraries: async () => set({ libraries: await api.listLibraries() }),
 
   setSetting: (key, value) => {
     set({ settings: { ...get().settings, [key]: value } });
     persist(key, value);
   },
-  setView: (view) => {
-    set({ view, selectedId: null, hoveredId: null });
-    persist("view", view);
+  setPage: (page) => {
+    set({ page, selectedId: null, hoveredId: null });
+    persist("page", page);
+    if (isView(page)) {
+      set({ view: page });
+      persist("view", page);
+    }
   },
   setQuery: (query) => set({ query }),
   setSort: (sortKey, sortDesc) => {

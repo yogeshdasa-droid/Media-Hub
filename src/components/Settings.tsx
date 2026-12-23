@@ -7,23 +7,12 @@ import { useTranslation } from "react-i18next";
 import { rescanWhenFree, addLibraryFolder, checkForUpdates } from "../actions";
 import { api, parseDbDate, type Player } from "../api";
 import { available, setLanguage } from "../i18n";
+import { defaultMetadataLanguage, META_LANGUAGES } from "../languages";
 import { useStore } from "../store";
 import { formatDate } from "../util";
 import { LetterboxdSettings } from "./LetterboxdSettings";
 import { watchRegion } from "./WatchProviders";
-import { PLAYER_LANGS, SubtitleSettings } from "./SubtitleSettings";
-
-/** Idiomas preferidos del reproductor la primera vez: los de la interfaz, con subtítulos solo si hacen falta. */
-export function defaultPlayerLanguages(uiLanguage: string): Record<string, string> {
-  const lang = PLAYER_LANGS.includes(uiLanguage) ? uiLanguage : "";
-  return { audioLang: lang, subLang: lang || "none", subsOnlyIfNeeded: "true" };
-}
-
-const META_LANGUAGES = ["es-ES", "es-MX", "en-US", "en-GB", "fr-FR", "de-DE", "it-IT", "pt-PT", "pt-BR", "ja-JP", "ko-KR"];
-
-export function defaultMetadataLanguage(uiLanguage: string): string {
-  return META_LANGUAGES.find((l) => l.startsWith(uiLanguage)) ?? "en-US";
-}
+import { SubtitleSettings } from "./SubtitleSettings";
 
 /** Copia diaria de la base de datos (lo visto, notas, ajustes) en otra unidad. */
 function BackupSettings() {
@@ -420,6 +409,17 @@ export function Settings() {
                     />
                     {t("settings.autoNextEpisode")}
                   </label>
+                  <label className="field">
+                    <span>{t("settings.skipIntro")}</span>
+                    <select value={settings.skipIntro ?? "button"} onChange={(e) => setSetting("skipIntro", e.target.value)}>
+                      {(["button", "auto", "off"] as const).map((v) => (
+                        <option key={v} value={v}>
+                          {t(`settings.skipIntro_${v}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="hint small">{t("settings.skipIntroHint")}</p>
                   <SubtitleSettings />
                 </>
               )}

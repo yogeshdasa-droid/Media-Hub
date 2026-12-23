@@ -12,11 +12,33 @@
     "restore": "Restore",
     "close": "Close"
   },
-  "views": {
+  "nav": {
+    "label": "Main navigation",
+    "home": "Home",
+    "series": "TV Shows",
     "library": "Movies",
+    "podcasts": "Podcasts",
     "pending": "Pending",
     "watched": "Watched",
-    "series": "TV Shows"
+    "calendar": "Calendar",
+    "stats": "Statistics",
+    "collapse": "Collapse",
+    "expand": "Expand the sidebar"
+  },
+  "home": {
+    "newest": "New in your library",
+    "details": "Details",
+    "recent": "Recently added",
+    "newShows": "Shows to start",
+    "unwatched": "Movies you haven't seen",
+    "because": "Because you watched {{title}}",
+    "podcasts": "Keep listening",
+    "seeAll": "See all",
+    "seeCalendar": "See the calendar",
+    "search": "Search your whole library…",
+    "results": "Search results",
+    "random": "Surprise me",
+    "empty": "Your movies and shows will appear here as soon as the scan finds them."
   },
   "toolbar": {
     "search": "Search title, director, cast…",
@@ -74,12 +96,13 @@
     "unmatchedHint": "Movies TMDb couldn't recognise from the file name. Open one and press “Identify” to pick the right movie."
   },
   "grid": {
-    "count_one": "{{count}} movie",
-    "count_other": "{{count}} movies",
+    "count_one": "{{count}} title",
+    "count_other": "{{count}} titles",
     "empty_library": "No movies match these filters.",
     "empty_pending": "Nothing pending. Add the movies you want to get.",
     "empty_watched": "You haven't marked any movie as watched yet.",
-    "empty_series": "No TV shows match these filters."
+    "empty_series": "No TV shows match these filters.",
+    "noMatch": "Nothing matches your search or filters."
   },
   "detail": {
     "play": "Play",
@@ -166,6 +189,12 @@
     "ontopOff": "Turn off always on top",
     "fullscreen": "Full screen",
     "exitFullscreen": "Exit full screen",
+    "skip_recap": "Skip recap",
+    "skip_intro": "Skip intro",
+    "skip_credits": "Skip credits",
+    "skipped_recap": "Recap skipped",
+    "skipped_intro": "Intro skipped",
+    "nextEpisode": "Next episode",
     "close": "Close",
     "default": "Default",
     "aspectTitle": "Aspect ratio",
@@ -370,6 +399,11 @@
     "playerFullscreen": "Open movies in full screen",
     "playRestore": "When the movie ends, show Media Hub again",
     "autoNextEpisode": "When an episode ends, start the next one",
+    "skipIntro": "Skip intros and credits",
+    "skipIntro_button": "Show a button",
+    "skipIntro_auto": "Skip intros automatically",
+    "skipIntro_off": "Off",
+    "skipIntroHint": "Uses the chapters in the file. If there are none, it finds the theme tune by comparing the sound with other episodes of the season; the first time takes a few seconds.",
     "nav_opensubtitles": "Subtitles & platforms",
     "nav_backup": "Backup"
   },
@@ -619,6 +653,7 @@
     "title": "If you liked it, try…",
     "pending": "in Pending",
     "inLibrary": "in your library",
+    "open": "Details",
     "hint": "TMDb recommendations. Click one you don't have to add it to Pending."
   },
   "backup": {
@@ -632,7 +667,6 @@
   },
   "podcasts": {
     "title": "Podcasts",
-    "tabHint": "Podcasts that go with your series and movies",
     "emptyTitle": "Podcasts for your shows",
     "emptyText": "Paste the link to a YouTube playlist with the official podcast of a series or movie (for example, the Alien: Earth one), or a whole channel to pick from all its playlists. Playlists link themselves to the series in your library and remember where you left off.",
     "emptyHint": "Nothing is downloaded: episodes play in the app's YouTube player.",

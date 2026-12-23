@@ -1,7 +1,7 @@
 //! Escaneo de la biblioteca: recorrer carpetas, identificar con TMDb, cachear imágenes y notas.
 //! También las acciones sueltas sobre fichas: identificar a mano, añadir y actualizar.
 
-use crate::tmdb::{self, Details, Tmdb};
+use crate::tmdb::{self, Candidate, Details, Tmdb};
 use crate::parse;
 use crate::{AppState, db, frames, imdb, scanner};
 use anyhow::{Result, anyhow};
@@ -73,6 +73,34 @@ pub fn client(app: &AppHandle) -> Result<(Tmdb, String)> {
     let settings = db::settings(&state.db())?;
     let key = settings.get("tmdbKey").filter(|k| !k.is_empty()).ok_or_else(|| anyhow!("tmdb_no_key"))?;
     Ok((Tmdb::new(state.http.clone(), key), metadata_language(&settings)))
+}
+
+/// Cada cuánto se vuelven a pedir a TMDb las recomendaciones de un título: apenas cambian.
+const RECS_FRESH: Duration = Duration::from_secs(3 * 24 * 3600);
+
+/// Recomendaciones de TMDb para un título, guardadas en la caché: Inicio las enseña cada vez que se
+/// abre. Sin conexión valen las últimas que hubiera.
+pub async fn recommendations(app: &AppHandle, kind: &str, tmdb_id: i64) -> Result<Vec<Candidate>> {
+    let (client, language) = client(app)?;
+    let dir = app.state::<AppState>().cache_dir.join("recs");
+    let path = dir.join(format!("{kind}-{tmdb_id}-{language}.json"));
+    let saved = || -> Option<Vec<Candidate>> { serde_json::from_slice(&std::fs::read(&path).ok()?).ok() };
+    let age = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok());
+    if age.is_some_and(|a| a < RECS_FRESH)
+        && let Some(list) = saved()
+    {
+        return Ok(list);
+    }
+    match client.recommendations(kind, tmdb_id, &language).await {
+        Ok(list) => {
+            let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, serde_json::to_vec(&list)?));
+            if let Err(e) = written {
+                eprintln!("[recs] {e}");
+            }
+            Ok(list)
+        }
+        Err(e) => saved().ok_or(e),
+    }
 }
 
 pub async fn scan(app: AppHandle) -> Result<()> {

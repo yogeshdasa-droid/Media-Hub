@@ -106,14 +106,15 @@ export function ItemHistory({ item }: { item: Item }) {
   const [date, setDate] = useState(inputDate);
   const [error, setError] = useState<string | null>(null);
 
-  // `item` cambia cada vez que se recarga la biblioteca (p. ej. tras marcarla como vista).
+  // Se recarga con cada aviso de cambios (p. ej. tras marcarla como vista).
+  const revision = useStore((s) => s.revision);
   useEffect(() => {
     let alive = true;
     api.listHistory(item.id).then((e) => alive && setEntries(e), console.error);
     return () => {
       alive = false;
     };
-  }, [item]);
+  }, [item.id, revision]);
 
   if (!entries.length) return null;
 
@@ -189,7 +190,7 @@ interface Month {
 /** Pestaña Vistas en modo historial: cada visionado, por meses, del más reciente al más antiguo. */
 export function HistoryList({ items }: { items: Item[] }) {
   const { t } = useTranslation();
-  const all = useStore((s) => s.items);
+  const revision = useStore((s) => s.revision);
   const select = useStore((s) => s.select);
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
 
@@ -199,7 +200,7 @@ export function HistoryList({ items }: { items: Item[] }) {
     return () => {
       alive = false;
     };
-  }, [all]);
+  }, [revision]);
 
   // Solo los visionados de las películas que pasan la búsqueda y los filtros.
   const months = useMemo(() => {

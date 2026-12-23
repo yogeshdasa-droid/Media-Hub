@@ -1,10 +1,10 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { play } from "../actions";
 import type { Item } from "../api";
 import { useElementWidth } from "../hooks";
 import { useStore } from "../store";
-import { PosterCard, type CardDisplay } from "./PosterCard";
+import { PosterCard, useCardDisplay, type CardDisplay } from "./PosterCard";
 
 const PADDING = 28;
 // Alto del texto bajo el póster: separación + una línea (título y año van en la misma).
@@ -29,17 +29,7 @@ export function Grid({ items, header }: { items: Item[]; header?: ReactNode }) {
   const headerHeight = header ? measured : 0;
   const gridSize = useStore((s) => s.gridSize);
   const view = useStore((s) => s.view);
-  const settings = useStore((s) => s.settings);
-  const display = useMemo<CardDisplay>(
-    () => ({
-      rating: (["tmdb", "both", "none"] as const).find((r) => r === settings.posterRating) ?? "imdb",
-      title: settings.posterTitle !== "false",
-      // El año va siempre a la derecha del título; solo se elige si se ve.
-      year: settings.posterYear !== "false" && settings.posterYear !== "none",
-      runtime: settings.posterRuntime !== "false",
-    }),
-    [settings.posterRating, settings.posterTitle, settings.posterYear, settings.posterRuntime],
-  );
+  const display = useCardDisplay();
 
   const gap = Math.round(Math.min(28, Math.max(14, gridSize * 0.11)));
   const inner = Math.max(0, width - PADDING * 2);

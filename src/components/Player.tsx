@@ -14,6 +14,7 @@ import {
   Proportions,
   RotateCcw,
   RotateCw,
+  SkipForward,
   Volume2,
   VolumeX,
   X,
@@ -67,6 +68,10 @@ const isCompact = () => window.innerWidth < 560 || window.innerHeight < 320;
 /** Proporciones de la tecla A y recortes de la tecla C, como en VLC. La primera es la del vídeo. */
 const ASPECTS = ["", "16:9", "4:3", "1:1", "16:10", "2.21:1", "2.35:1", "2.39:1", "5:4"];
 const CROPS = ["", "16:10", "16:9", "4:3", "1.85:1", "2.21:1", "2.35:1", "2.39:1", "5:3", "5:4", "1:1"];
+/** Cuánto se ve el botón de saltar con los controles escondidos (después, al mover el ratón), en ms. */
+const SKIP_SHOWN = 10_000;
+/** Si después de los créditos queda más que esto, hay una escena: se salta hasta ella. */
+const AFTER_CREDITS = 45;
 const isAss = (tr: Track | undefined) => tr?.codec === "ass" || tr?.codec === "ssa";
 
 /** Sin anillo de foco al pulsar con el ratón: si no, Espacio o Esc después lo dejan marcado. */
@@ -274,6 +279,34 @@ export function Player() {
     flash(`${t(name === "audio-delay" ? "player.audioDelay" : "player.subDelay")}: ${signed(value)}`);
   };
 
+  // Lo que se puede saltar ahora mismo. En los últimos créditos, el botón pasa al siguiente episodio
+  // (si no hay ninguno, no hay botón: ya solo queda cerrar).
+  const at = s?.position ?? 0;
+  const segment = s?.segments.find((x) => at >= x.start && at < x.end - 1);
+  const isEnd = segment?.kind === "credits" && s?.duration != null && s.duration - segment.end < AFTER_CREDITS;
+  const skippable = segment && (!isEnd || s?.hasNext) ? segment : null;
+  const skip = () => {
+    if (!skippable) return;
+    if (isEnd) void api.player.next();
+    else void api.player.command("seek", skippable.end.toFixed(2), "absolute+exact");
+  };
+  // Los 10 segundos cuentan desde que sale el botón: la cabecera puede encontrarse cuando ya ha empezado.
+  const [skipNew, setSkipNew] = useState(false);
+  useEffect(() => {
+    setSkipNew(!!skippable);
+    if (!skippable) return;
+    const timer = window.setTimeout(() => setSkipNew(false), SKIP_SHOWN);
+    return () => window.clearTimeout(timer);
+  }, [skippable?.kind]);
+  // Ajuste "automáticamente": cabecera y resumen, una vez cada uno (si se vuelve atrás es para verlos).
+  const autoSkipped = useRef(new Set<string>());
+  useEffect(() => {
+    if (!skippable || s?.skip !== "auto" || skippable.kind === "credits" || autoSkipped.current.has(skippable.kind)) return;
+    autoSkipped.current.add(skippable.kind);
+    skip();
+    flash(t(`player.skipped_${skippable.kind}`));
+  }, [skippable?.kind, s?.skip]);
+
   // Teclado: los atajos habituales de los reproductores.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -296,6 +329,7 @@ export function Player() {
       else if (k === "v") cycleTrack("sub");
       else if (k === "a") cycleView("aspect");
       else if (k === "c") cycleView("crop");
+      else if (k === "s") skip();
       else if (k === "escape") {
         if (panel) setPanel(null);
         else if (s.fullscreen) fullscreen(false);
@@ -380,6 +414,14 @@ export function Player() {
     </>
   );
 
+  // Los del final se quedan a la vista: es cuando se decide si seguir con otro episodio.
+  const skipButton = skippable && (shown || isEnd || skipNew) && (
+    <button className="pl-skip" onClick={skip} title={`${t(isEnd ? "player.nextEpisode" : `player.skip_${skippable.kind}`)} (S)`}>
+      <SkipForward size={compact ? 15 : 18} fill="currentColor" />
+      {t(isEnd ? "player.nextEpisode" : `player.skip_${skippable.kind}`)}
+    </button>
+  );
+
   if (compact) {
     return (
       <div
@@ -396,6 +438,7 @@ export function Player() {
         <button className="pl-compact-play" onClick={togglePause} title={t(s.paused ? "player.play" : "player.pause")}>
           {s.paused ? <Play size={26} fill="currentColor" strokeWidth={0} /> : <Pause size={26} fill="currentColor" strokeWidth={0} />}
         </button>
+        {skipButton}
         <div className="pl-compact-progress">
           <span style={{ width: `${progress * 100}%` }} />
         </div>
@@ -417,6 +460,8 @@ export function Player() {
         </span>
         {windowButtons}
       </div>
+
+      {!panel && skipButton}
 
       {panel && (
         <div className="pl-panel" onClick={(e) => e.stopPropagation()}>
@@ -540,6 +585,14 @@ export function Player() {
           onPointerLeave={() => setHover(null)}
         >
           <div className="pl-bar-track">
+            {s.duration != null &&
+              s.segments.map((x) => (
+                <span
+                  key={x.kind}
+                  className="pl-bar-segment"
+                  style={{ left: `${(x.start / s.duration!) * 100}%`, width: `${((x.end - x.start) / s.duration!) * 100}%` }}
+                />
+              ))}
             <span className="pl-bar-fill" style={{ width: `${progress * 100}%` }} />
           </div>
           <span className="pl-bar-thumb" style={{ left: `${progress * 100}%` }} />

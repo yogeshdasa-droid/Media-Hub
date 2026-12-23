@@ -1,5 +1,5 @@
 import { Check, Clapperboard, Play } from "lucide-react";
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { movieMenu, openMenu, play, playLabel } from "../actions";
 import { fileUrl, type Item } from "../api";
@@ -51,9 +51,30 @@ export interface CardDisplay {
   title: boolean;
   year: boolean;
   runtime: boolean;
+  /** Series: cuántas temporadas. */
+  seasons: boolean;
 }
 
-export const PosterCard = memo(function PosterCard({ item, display, index }: { item: Item; display: CardDisplay; index: number }) {
+export function useCardDisplay(): CardDisplay {
+  const rating = useStore((s) => s.settings.posterRating);
+  const title = useStore((s) => s.settings.posterTitle);
+  const year = useStore((s) => s.settings.posterYear);
+  const runtime = useStore((s) => s.settings.posterRuntime);
+  return useMemo(
+    () => ({
+      rating: (["tmdb", "both", "none"] as const).find((r) => r === rating) ?? "imdb",
+      title: title !== "false",
+      // El año va siempre a la derecha del título; solo se elige si se ve.
+      year: year !== "false" && year !== "none",
+      runtime: runtime !== "false",
+      seasons: true,
+    }),
+    [rating, title, year, runtime],
+  );
+}
+
+/** `index`: su sitio en la rejilla (para moverse con el teclado); en las filas de Inicio no hace falta. */
+export const PosterCard = memo(function PosterCard({ item, display, index }: { item: Item; display: CardDisplay; index?: number }) {
   const { t } = useTranslation();
   const ratings = [
     { source: "imdb", label: "IMDb", value: item.imdbRating },
@@ -147,7 +168,7 @@ export const PosterCard = memo(function PosterCard({ item, display, index }: { i
             </span>
           )}
           {year}
-          {series && item.seasonCount ? (
+          {series && item.seasonCount && display.seasons ? (
             <span className="card-year">
               {year && "· "}
               {t("series.seasons", { count: item.seasonCount })}

@@ -4,6 +4,7 @@
 
 use crate::mpv::{Event, Format, Mpv, Value};
 use crate::playback::{Resolved, Tracker};
+use crate::segments::{self, Segment};
 use crate::{AppState, db, library, smtc, tray};
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -47,6 +48,12 @@ pub struct PlayerState {
     /// Proporción forzada (`16:9`) y recorte (`2.39:1`) de esta sesión; vacío = por defecto.
     pub aspect: String,
     pub crop: String,
+    /// Lo que se puede saltar: resumen, cabecera y créditos (llegan un poco después de abrir).
+    pub segments: Vec<Segment>,
+    /// Hay un episodio detrás de este: en los créditos se ofrece pasar a él.
+    pub has_next: bool,
+    /// Ajuste "Saltar cabeceras": `button`, `auto` u `off`.
+    pub skip: String,
 }
 
 /// Alto de la ventana y bandas negras de arriba y abajo, en píxeles reales (`osd-dimensions`).
@@ -69,6 +76,8 @@ struct Session {
     shown: AtomicBool,
     /// Ajuste "Abrir en pantalla completa": se pone al enseñar la ventana.
     fullscreen_on_start: bool,
+    /// Se ha pulsado "Siguiente episodio": al cerrarse este, se da por visto y se abre el otro.
+    advance: AtomicBool,
 }
 
 impl Session {
@@ -250,6 +259,8 @@ pub fn open(app: &AppHandle, r: Resolved) -> Result<()> {
     let volume = settings.get("playerVolume").and_then(|v| v.parse::<f64>().ok()).unwrap_or(100.0);
     let ontop = settings.get("playerOntop").is_some_and(|v| v == "true");
     let file_prefs = db::file_prefs(&app.state::<AppState>().db(), r.file_id)?;
+    let has_next = db::episode_after(&app.state::<AppState>().db(), r.file_id)?.is_some();
+    let skip = settings.get("skipIntro").map_or("button", String::as_str).to_string();
     let general = SubStyle::from_settings(&settings);
     let style = general.clone().with_file(file_prefs.as_ref());
 
@@ -334,11 +345,14 @@ pub fn open(app: &AppHandle, r: Resolved) -> Result<()> {
             sub_margin: style.margin(),
             sub_background: style.background,
             ontop,
+            has_next,
+            skip,
             ..Default::default()
         }),
         touched: AtomicBool::new(false),
         shown: AtomicBool::new(false),
         fullscreen_on_start: r.fullscreen || settings.get("playerFullscreen").is_some_and(|v| v == "true"),
+        advance: AtomicBool::new(false),
     });
     sessions(app).insert(label.clone(), session.clone());
 
@@ -467,6 +481,37 @@ fn current_prefs(s: &PlayerState, general: &SubStyle) -> db::FilePrefs {
     }
 }
 
+/// Busca qué se puede saltar: primero en los capítulos del archivo y, lo que falte, por el sonido
+/// (en segundo plano: la primera vez tarda unos segundos).
+fn find_segments(app: &AppHandle, mpv: &Mpv, session: &Arc<Session>, ctx: &Context) {
+    if session.with_state(|s| s.skip == "off") {
+        return;
+    }
+    let chapters = mpv.get("chapter-list").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let duration = mpv.get("duration").and_then(|d| d.parse().ok()).unwrap_or(0.0);
+    let found = segments::from_chapters(&chapters, duration);
+    session.with_state(|s| s.segments = found.clone());
+    let (app, session, label, file_id) = (app.clone(), session.clone(), ctx.label.clone(), ctx.file_id);
+    segments::want(file_id);
+    std::thread::spawn(move || {
+        let closed = || session.mpv().is_err();
+        let result = segments::from_audio(&app, file_id, &found, &closed, |segment| {
+            session.with_state(|s| s.segments.push(segment));
+            emit_state(&app, &label, &session);
+        });
+        match result {
+            Err(_) if closed() => return,
+            Err(e) => eprintln!("[segments] {e:#}"),
+            Ok(()) => {}
+        }
+        // El siguiente, ya de paso: así su botón sale desde el primer segundo.
+        let next = db::episode_after(&app.state::<AppState>().db(), file_id).ok().flatten();
+        if let Some(next) = next {
+            let _ = segments::from_audio(&app, next, &[], &closed, |_| {});
+        }
+    });
+}
+
 /// Lee los eventos de mpv hasta que termina la película o se cierra el reproductor.
 fn event_loop(app: AppHandle, mpv: Arc<Mpv>, session: Arc<Session>, mut tracker: Tracker, ctx: Context) {
     let label = ctx.label.as_str();
@@ -492,6 +537,7 @@ fn event_loop(app: AppHandle, mpv: Arc<Mpv>, session: Arc<Session>, mut tracker:
                 if let Some(p) = &ctx.prefs {
                     restore_prefs(&mpv, p);
                 }
+                find_segments(&app, &mpv, &session, &ctx);
                 video_to_back(ctx.hwnd);
                 dirty = true;
             }
@@ -570,10 +616,14 @@ fn event_loop(app: AppHandle, mpv: Arc<Mpv>, session: Arc<Session>, mut tracker:
         let _ = w.destroy();
     }
     sessions(&app).remove(label);
+    let advance = session.advance.load(Ordering::SeqCst);
+    if advance {
+        tracker.complete();
+    }
     // Al final: si era la última película, K-Movies vuelve a enseñarse (si se escondió al reproducir).
     tracker.finish();
-    if reached_end {
-        crate::playback::play_next(&app, ctx.item_id, ctx.file_id, s.fullscreen);
+    if reached_end || advance {
+        crate::playback::play_next(&app, ctx.item_id, ctx.file_id, s.fullscreen, advance);
     }
 }
 
@@ -748,6 +798,13 @@ pub fn close(app: &AppHandle, label: &str) {
             }
         }
     }
+}
+
+/// "Siguiente episodio" en los créditos: da este por visto y abre el que sigue.
+pub fn next(app: &AppHandle, label: &str) -> Result<()> {
+    session(app, label)?.advance.store(true, Ordering::SeqCst);
+    close(app, label);
+    Ok(())
 }
 
 /// Cierra todas las películas (cada una guarda por dónde iba).

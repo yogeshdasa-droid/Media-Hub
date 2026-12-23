@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { fileUrl, type Item } from "../api";
-import type { View } from "../filters";
+import type { Page } from "../filters";
 import { useDebounced } from "../hooks";
 import { useStore } from "../store";
 
@@ -10,7 +10,7 @@ const HOVER_DELAY = 1000;
 
 /** La película que pone el fondo al entrar en una pestaña: en Vistas, la última que viste; en
  *  Pendientes, la última que añadiste; en Películas, la primera de la rejilla. */
-function initial(items: Item[], view: View): Item | undefined {
+function initial(items: Item[], view: Page): Item | undefined {
   const withImage = items.filter((i) => i.backdrop || i.frame);
   const latest = (key: (i: Item) => string | null) =>
     withImage.reduce<Item | undefined>((best, i) => ((key(i) ?? "") > (best ? (key(best) ?? "") : "") ? i : best), undefined);
@@ -26,7 +26,7 @@ function initial(items: Item[], view: View): Item | undefined {
  * ya no está ahí (p. ej. se acaba de borrar o se ha cambiado de pestaña), se usa la de `initial`.
  */
 export function Backdrop({ items }: { items: Item[] }) {
-  const view = useStore((s) => s.view);
+  const view = useStore((s) => s.page);
   const selectedId = useStore((s) => s.selectedId);
   const hoveredId = useStore((s) => s.hoveredId);
   const all = useStore((s) => s.items);

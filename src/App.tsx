@@ -18,8 +18,10 @@ import { ImportDialog } from "./components/ImportDialog";
 import { PersonDialog } from "./components/PersonDialog";
 import { SearchDialog } from "./components/SearchDialog";
 import { SubtitlesDialog } from "./components/SubtitlesDialog";
-import { CalendarDialog } from "./components/CalendarDialog";
-import { StatsDialog } from "./components/StatsDialog";
+import { CalendarPage } from "./components/CalendarPage";
+import { Home } from "./components/Home";
+import { Sidebar } from "./components/Sidebar";
+import { StatsPage } from "./components/StatsPage";
 import { Settings } from "./components/Settings";
 import { TitleBar } from "./components/TitleBar";
 import { Toasts } from "./components/Toasts";
@@ -29,7 +31,8 @@ import { Welcome } from "./components/Welcome";
 import { Podcasts } from "./components/Podcasts";
 import { PodcastPlayer, PodcastPlayerBoundary } from "./components/PodcastPlayer";
 import { usePodcasts } from "./podcasts";
-import { useContinueItems, useShowContinue, useVisibleItems } from "./hooks";
+import { activeFilterCount, isView } from "./filters";
+import { useContinueItems, useHomeHero, useMediaQuery, useShowContinue, useVisibleItems } from "./hooks";
 import { useStore } from "./store";
 import { useTheme } from "./theme";
 
@@ -37,7 +40,7 @@ export default function App() {
   const { t, i18n } = useTranslation();
   const searchRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
-  const view = useStore((s) => s.view);
+  const page = useStore((s) => s.page);
   const filtersOpen = useStore((s) => s.filtersOpen);
   const settingsOpen = useStore((s) => s.settingsOpen);
   const dialog = useStore((s) => s.dialog);
@@ -47,12 +50,16 @@ export default function App() {
   const hasLibraries = useStore((s) => s.libraries.length > 0);
   const theme = useStore((s) => s.settings.theme);
   const query = useStore((s) => s.query);
+  const filtered = useStore((s) => activeFilterCount(s.filters) > 0);
   const selected = useStore((s) => (s.selectedId == null ? null : (s.items.find((i) => i.id === s.selectedId) ?? null)));
   const visible = useVisibleItems();
   const continueItems = useContinueItems();
   const showContinue = useShowContinue() && continueItems.length > 0;
-  const historyMode = useStore((s) => s.view === "watched" && s.watchedMode === "history");
-  const podcastsOpen = usePodcasts((s) => s.open);
+  const historyMode = useStore((s) => s.page === "watched" && s.watchedMode === "history");
+  const searchingAll = page === "home" && query.trim() !== "";
+  const hero = useHomeHero();
+  const narrow = useMediaQuery("(max-width: 1180px)");
+  const navCollapsed = useStore((s) => s.settings.navCollapsed === "true") || narrow;
   const podcastPlaying = usePodcasts((s) => s.playing);
   const podcastSide = usePodcasts((s) => s.playing != null && s.view === "side");
   useTheme(theme);
@@ -123,8 +130,13 @@ export default function App() {
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
       if ((e.ctrlKey && e.key.toLowerCase() === "f") || (e.key === "/" && !typing)) {
         e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        // Las páginas sin buscador llevan al de Inicio, que busca en toda la biblioteca.
+        const s = useStore.getState();
+        if (!searchRef.current) s.setPage("home");
+        requestAnimationFrame(() => {
+          searchRef.current?.focus();
+          searchRef.current?.select();
+        });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -137,51 +149,63 @@ export default function App() {
     };
   }, []);
 
-  const showWelcome = !podcastsOpen && (view === "library" || view === "series") && !hasLibraries;
+  const showWelcome = !hasLibraries && (page === "library" || page === "series" || page === "home");
+  const list = isView(page) || searchingAll;
+  // Sin resultados por lo que se ha escrito o filtrado, no porque la lista esté vacía.
+  const narrowed = query.trim() !== "" || filtered;
   const addToList = () =>
-    useStore.getState().openDialog({ kind: "search", mode: view === "watched" ? "watched" : "pending", query });
+    useStore.getState().openDialog({ kind: "search", mode: page === "watched" ? "watched" : "pending", query });
 
   return (
-    <div className={podcastSide ? "app pod-side-open" : "app"}>
-      <Backdrop items={visible} />
+    <div className={["app", podcastSide && "pod-side-open", navCollapsed && "nav-collapsed"].filter(Boolean).join(" ")}>
+      <Backdrop items={page === "home" && !searchingAll ? (hero ? [hero] : []) : page === "calendar" || page === "stats" ? [] : visible} />
       <TitleBar />
-      <Toolbar ref={searchRef} />
-      <div className="body">
-        <AnimatePresence initial={false}>{filtersOpen && !showWelcome && !podcastsOpen && <FilterPanel key="filters" />}</AnimatePresence>
-        <main className="content">
-          {podcastsOpen ? (
-            <Podcasts />
-          ) : showWelcome ? (
-            <Welcome />
-          ) : (
-            <>
-              <ActiveFilters count={visible.length} />
-              {historyMode && visible.length > 0 ? (
-                <HistoryList items={visible} />
-              ) : visible.length > 0 ? (
-                <Grid items={visible} header={showContinue ? <ContinueRow items={continueItems} /> : null} />
-              ) : (
-                <div className="empty">
-                  <SearchX size={40} strokeWidth={1.5} />
-                  <p>{t(`grid.empty_${view}`)}</p>
-                  {(view === "pending" || view === "watched") && (
-                    <button className="btn primary" onClick={addToList}>
-                      <Plus size={18} />
-                      {t(`toolbar.add_${view}`)}
-                    </button>
+      <div className="shell">
+        <Sidebar collapsed={navCollapsed} narrow={narrow} />
+        <div className="workspace">
+          {(isView(page) || page === "home") && !showWelcome && <Toolbar ref={searchRef} />}
+          <div className="body">
+            <AnimatePresence initial={false}>{filtersOpen && !showWelcome && isView(page) && <FilterPanel key="filters" />}</AnimatePresence>
+            <main className="content">
+              {showWelcome ? (
+                <Welcome />
+              ) : list ? (
+                <>
+                  <ActiveFilters count={visible.length} />
+                  {historyMode && visible.length > 0 ? (
+                    <HistoryList items={visible} />
+                  ) : visible.length > 0 ? (
+                    <Grid items={visible} header={showContinue ? <ContinueRow items={continueItems} /> : null} />
+                  ) : (
+                    <div className="empty">
+                      <SearchX size={40} strokeWidth={1.5} />
+                      <p>{t(narrowed ? "grid.noMatch" : `grid.empty_${page}`)}</p>
+                      {(page === "pending" || page === "watched") && (
+                        <button className="btn primary" onClick={addToList}>
+                          <Plus size={18} />
+                          {t(`toolbar.add_${page}`)}
+                        </button>
+                      )}
+                    </div>
                   )}
-                </div>
+                </>
+              ) : page === "podcasts" ? (
+                <Podcasts />
+              ) : page === "calendar" ? (
+                <CalendarPage />
+              ) : page === "stats" ? (
+                <StatsPage />
+              ) : (
+                <Home />
               )}
-            </>
-          )}
-        </main>
+            </main>
+          </div>
+        </div>
       </div>
       {selected && <Detail item={selected} />}
       <AnimatePresence>
         {settingsOpen && <Settings key="settings" />}
         {dialog?.kind === "search" && <SearchDialog key="search" {...dialog} />}
-        {dialog?.kind === "calendar" && <CalendarDialog key="calendar" />}
-        {dialog?.kind === "stats" && <StatsDialog key="stats" />}
         {dialog?.kind === "subtitles" && <SubtitlesDialog key="subtitles" fileId={dialog.fileId} title={dialog.title} />}
         {dialog?.kind === "import" && <ImportDialog key="import" paths={dialog.paths} />}
         {dialog?.kind === "person" && <PersonDialog key={`person${dialog.personId}`} personId={dialog.personId} />}

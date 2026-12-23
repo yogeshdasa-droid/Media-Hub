@@ -12,11 +12,33 @@
     "restore": "Restaurar",
     "close": "Cerrar"
   },
-  "views": {
+  "nav": {
+    "label": "Navegación principal",
+    "home": "Inicio",
+    "series": "Series",
     "library": "Películas",
+    "podcasts": "Podcasts",
     "pending": "Pendientes",
     "watched": "Vistas",
-    "series": "Series"
+    "calendar": "Calendario",
+    "stats": "Estadísticas",
+    "collapse": "Recoger",
+    "expand": "Desplegar la barra lateral"
+  },
+  "home": {
+    "newest": "Nuevo en tu biblioteca",
+    "details": "Ver ficha",
+    "recent": "Añadido hace poco",
+    "newShows": "Series por empezar",
+    "unwatched": "Películas sin ver",
+    "because": "Porque viste {{title}}",
+    "podcasts": "Seguir escuchando",
+    "seeAll": "Ver todo",
+    "seeCalendar": "Ver el calendario",
+    "search": "Buscar en toda la biblioteca…",
+    "results": "Resultados",
+    "random": "Al azar",
+    "empty": "Tus películas y series saldrán aquí en cuanto el escaneo las encuentre."
   },
   "toolbar": {
     "search": "Buscar título, director, reparto…",
@@ -74,12 +96,13 @@
     "unmatchedHint": "Las que TMDb no ha reconocido por el nombre del archivo. Ábrelas y pulsa «Identificar» para elegir la película correcta."
   },
   "grid": {
-    "count_one": "{{count}} película",
-    "count_other": "{{count}} películas",
+    "count_one": "{{count}} título",
+    "count_other": "{{count}} títulos",
     "empty_library": "Ninguna película coincide con estos filtros.",
     "empty_pending": "No hay pendientes. Añade las películas que quieras conseguir.",
     "empty_watched": "Todavía no has marcado ninguna película como vista.",
-    "empty_series": "Ninguna serie coincide con estos filtros."
+    "empty_series": "Ninguna serie coincide con estos filtros.",
+    "noMatch": "Nada coincide con tu búsqueda o tus filtros."
   },
   "detail": {
     "play": "Reproducir",
@@ -166,6 +189,12 @@
     "ontopOff": "Quitar «siempre encima»",
     "fullscreen": "Pantalla completa",
     "exitFullscreen": "Salir de pantalla completa",
+    "skip_recap": "Saltar resumen",
+    "skip_intro": "Saltar cabecera",
+    "skip_credits": "Saltar créditos",
+    "skipped_recap": "Resumen saltado",
+    "skipped_intro": "Cabecera saltada",
+    "nextEpisode": "Siguiente episodio",
     "close": "Cerrar",
     "default": "Por defecto",
     "aspectTitle": "Proporción",
@@ -370,6 +399,11 @@
     "playerFullscreen": "Abrir las películas en pantalla completa",
     "playRestore": "Al terminar la película, volver a mostrar Media Hub",
     "autoNextEpisode": "Al acabar un episodio, empezar el siguiente",
+    "skipIntro": "Saltar cabeceras y créditos",
+    "skipIntro_button": "Mostrar un botón",
+    "skipIntro_auto": "Saltar las cabeceras automáticamente",
+    "skipIntro_off": "No",
+    "skipIntroHint": "Usa los capítulos del archivo. Si no los trae, encuentra la sintonía comparando el sonido con otros episodios de la temporada; la primera vez tarda unos segundos.",
     "nav_opensubtitles": "Subtítulos y plataformas",
     "nav_backup": "Copia de seguridad"
   },
@@ -619,6 +653,7 @@
     "title": "Si te gustó, prueba…",
     "pending": "en Pendientes",
     "inLibrary": "en tu biblioteca",
+    "open": "Detalles",
     "hint": "Recomendaciones de TMDb. Pulsa una que no tengas para añadirla a Pendientes."
   },
   "backup": {
@@ -632,7 +667,6 @@
   },
   "podcasts": {
     "title": "Podcasts",
-    "tabHint": "Los podcasts que acompañan a tus series y películas",
     "emptyTitle": "Podcasts de tus series",
     "emptyText": "Pega el enlace de una lista de YouTube con el podcast oficial de una serie o película (por ejemplo, el de Alien: Earth), o el de un canal entero para elegir entre todas sus listas. Las listas se enlazan solas con la serie de tu biblioteca y recuerdan por dónde vas.",
     "emptyHint": "No se descarga nada: los episodios se ven en el reproductor de YouTube de la app.",

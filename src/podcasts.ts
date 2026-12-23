@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, type Channel, type Item, type Podcast, type PodcastEpisode } from "./api";
+import { useStore } from "./store";
 
 /** Lo que se está reproduciendo de un podcast. */
 export interface PodcastPlay {
@@ -10,8 +11,6 @@ export interface PodcastPlay {
 }
 
 interface PodcastState {
-  /** La sección Podcasts está abierta (en lugar de la rejilla). */
-  open: boolean;
   list: Podcast[];
   channels: Channel[];
   selectedId: number | null;
@@ -23,8 +22,8 @@ interface PodcastState {
   /** Vista a la que vuelve al hacerlo pequeño (flotante o panel). */
   smallView: Exclude<PodcastView, "full">;
   load: () => Promise<void>;
-  show: (podcastId?: number | null) => void;
-  hide: () => void;
+  /** Abre la página Podcasts en ese podcast. */
+  show: (podcastId: number) => void;
   select: (id: number | null) => void;
   selectChannel: (id: number | null) => void;
   play: (podcastId: number, episode: PodcastEpisode) => void;
@@ -38,7 +37,6 @@ const SMALL_KEY = "podcastPlayerSmallView";
 const savedSmall = (): Exclude<PodcastView, "full"> => (localStorage.getItem(SMALL_KEY) === "side" ? "side" : "float");
 
 export const usePodcasts = create<PodcastState>((set, get) => ({
-  open: false,
   list: [],
   channels: [],
   selectedId: null,
@@ -58,13 +56,10 @@ export const usePodcasts = create<PodcastState>((set, get) => ({
     }
     set({ list, channels, selectedId, channelId });
   },
-  show: (podcastId) =>
-    set((s) => {
-      if (podcastId == null) return { open: true };
-      const p = s.list.find((x) => x.id === podcastId);
-      return { open: true, selectedId: podcastId, channelId: p?.channelId ?? null };
-    }),
-  hide: () => set({ open: false }),
+  show: (podcastId) => {
+    get().select(podcastId);
+    useStore.getState().setPage("podcasts");
+  },
   select: (selectedId) =>
     set((s) => ({ selectedId, channelId: s.list.find((x) => x.id === selectedId)?.channelId ?? null })),
   selectChannel: (channelId) => set({ channelId, selectedId: null }),

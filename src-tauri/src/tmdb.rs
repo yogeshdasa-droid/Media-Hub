@@ -19,7 +19,7 @@ pub struct Tmdb {
     limit: Arc<Semaphore>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
     pub id: i64,

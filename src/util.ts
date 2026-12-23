@@ -39,6 +39,20 @@ export function formatDate(date: Date | null, opts: Intl.DateTimeFormatOptions =
   return date ? new Intl.DateTimeFormat(i18n.language, opts).format(date) : "";
 }
 
+/** Día local como `AAAA-MM-DD`; con `offset`, tantos días después (o antes). */
+export function localDay(offset = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Días que faltan para esa fecha (`AAAA-MM-DD`); negativo si ya ha pasado. */
+export const daysUntil = (day: string) => Math.round((Date.parse(`${day}T00:00:00`) - Date.parse(`${localDay()}T00:00:00`)) / 86_400_000);
+
+/** "Hoy", "Mañana", "en 5 días". */
+export const airsIn = (days: number) =>
+  days <= 0 ? i18n.t("calendar.today") : days === 1 ? i18n.t("calendar.tomorrow") : i18n.t("calendar.inDays", { count: days });
+
 export function formatNumber(n: number | null, digits = 1): string {
   return n == null ? "" : new Intl.NumberFormat(i18n.language, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n);
 }

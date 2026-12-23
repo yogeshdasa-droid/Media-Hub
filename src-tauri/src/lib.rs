@@ -14,6 +14,7 @@ mod podcasts;
 mod player;
 mod players;
 mod scanner;
+mod segments;
 mod smtc;
 mod subtitles;
 mod tmdb;
@@ -149,7 +150,9 @@ fn refresh_all(app: AppHandle) -> bool {
     spawn_job(&app, |app| async move { library::refresh_all(app).await })
 }
 
-#[tauri::command]
+// `(async)`: las consultas de solo lectura y la copia de seguridad van fuera del hilo de la ventana, que si no
+// se queda parada mientras duran (con 3000 títulos, listar tarda ~250 ms).
+#[tauri::command(async)]
 fn list_items(state: State<AppState>) -> CmdResult<Vec<db::ItemSummary>> {
     db::list_items(&state.db(), &state.cache_dir).map_err(err)
 }
@@ -333,8 +336,7 @@ async fn recommendations(app: AppHandle, state: State<'_, AppState>, id: i64) ->
         .query_row("SELECT kind, tmdb_id FROM items WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(err)?;
     let Some(tmdb_id) = tmdb_id else { return Ok(vec![]) };
-    let (client, language) = library::client(&app).map_err(err)?;
-    let list = client.recommendations(&kind, tmdb_id, &language).await.map_err(err)?;
+    let list = library::recommendations(&app, &kind, tmdb_id).await.map_err(err)?;
     let conn = state.db();
     let mut out = Vec::new();
     for c in list.into_iter().take(20) {
@@ -349,12 +351,12 @@ async fn recommendations(app: AppHandle, state: State<'_, AppState>, id: i64) ->
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn watch_stats(state: State<AppState>) -> CmdResult<extras::Stats> {
     extras::stats(&state.db()).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn calendar(state: State<AppState>) -> CmdResult<Vec<extras::CalendarEntry>> {
     extras::calendar(&state.db()).map_err(err)
 }
@@ -375,14 +377,14 @@ fn backup_info(state: State<AppState>) -> CmdResult<BackupInfo> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn backup_now(state: State<AppState>) -> CmdResult<String> {
     let conn = state.db();
     let dir = extras::backup_dir(&conn);
     extras::backup(&conn, &dir).map(|p| p.to_string_lossy().into_owned()).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_channels(state: State<AppState>) -> CmdResult<Vec<podcasts::Channel>> {
     podcasts::channels(&state.db()).map_err(err)
 }
@@ -428,7 +430,7 @@ async fn open_channel_list(state: State<'_, AppState>, channel_id: i64, list_id:
     Ok(podcasts::save(&state.db(), &list_id, &feed, Some(channel_id)).map_err(err)?.0)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_podcasts(state: State<AppState>) -> CmdResult<Vec<podcasts::Podcast>> {
     podcasts::list(&state.db()).map_err(err)
 }
@@ -522,7 +524,7 @@ fn unlink_playlist(app: AppHandle, state: State<AppState>, id: i64, season: i64)
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_history(state: State<AppState>, item_id: Option<i64>) -> CmdResult<Vec<db::HistoryEntry>> {
     db::history(&state.db(), item_id).map_err(err)
 }
@@ -767,6 +769,25 @@ fn player_crop(app: AppHandle, window: WebviewWindow, ratio: String) -> CmdResul
 #[tauri::command]
 fn player_close(app: AppHandle, window: WebviewWindow) {
     player::close(&app, window.label())
+}
+
+/// "Siguiente episodio" en los créditos.
+#[tauri::command]
+fn player_next(app: AppHandle, window: WebviewWindow) -> CmdResult<()> {
+    player::next(&app, window.label()).map_err(err)
+}
+
+/// Se ha abierto la ficha de una serie: se busca ya la cabecera del episodio que toca, si se va a ver
+/// en el reproductor integrado y no se ha quitado en Ajustes. Fuera del hilo de la interfaz: puede
+/// tener que esperar a que se cargue libmpv.
+#[tauri::command(async)]
+fn prepare_segments(app: AppHandle, state: State<'_, AppState>, file_id: i64) -> CmdResult<()> {
+    let settings = db::settings(&state.db()).map_err(err)?;
+    let internal = settings.get("playerPath").is_none_or(|p| p.is_empty() || p == playback::INTERNAL);
+    if internal && mpv::available() && settings.get("skipIntro").is_none_or(|v| v != "off") {
+        segments::prepare(&app, file_id);
+    }
+    Ok(())
 }
 
 /// Trae al frente el reproductor integrado de esa película. `false` si no se está viendo en él.
@@ -1180,6 +1201,8 @@ pub fn run() {
             player_aspect,
             player_crop,
             player_close,
+            player_next,
+            prepare_segments,
             player_focus,
             main_ready,
             tray_update,

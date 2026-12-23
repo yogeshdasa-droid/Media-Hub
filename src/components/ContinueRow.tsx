@@ -1,13 +1,14 @@
-import { ChevronLeft, ChevronRight, Play, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Play, X } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { movieMenu, openMenu, play } from "../actions";
 import { api, episodeCode, fileUrl, type Item } from "../api";
 import { useNowPlaying } from "../hooks";
 import { useStore } from "../store";
 import { formatRemaining, hueOf } from "../util";
+import { ScrollRow } from "./ScrollRow";
 
-function ContinueCard({ item }: { item: Item }) {
+export function ContinueCard({ item }: { item: Item }) {
   const { t } = useTranslation();
   const live = useNowPlaying(item.id);
   const [loaded, setLoaded] = useState(false);
@@ -59,54 +60,18 @@ function ContinueCard({ item }: { item: Item }) {
   );
 }
 
+/** Ancho de las tarjetas apaisadas: crecen con el deslizador de tamaño, como los pósters. */
+export const useContinueWidth = () => useStore((s) => Math.round(Math.max(220, Math.min(400, s.gridSize * 1.6))));
+
 /** Fila "Seguir viendo": las películas a medias, con su progreso; se continúa con un clic. */
 export function ContinueRow({ items }: { items: Item[] }) {
   const { t } = useTranslation();
-  const rowRef = useRef<HTMLDivElement>(null);
-  const gridSize = useStore((s) => s.gridSize);
-  const [edges, setEdges] = useState({ left: false, right: false });
-
-  const update = () => {
-    const el = rowRef.current;
-    if (el) setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 });
-  };
-  useEffect(() => {
-    update();
-    const el = rowRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [items.length, gridSize]);
-
-  const scroll = (dir: number) => {
-    const el = rowRef.current;
-    el?.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: "smooth" });
-  };
-
-  // Las tarjetas crecen con el deslizador de tamaño, como los pósters.
-  const width = Math.round(Math.max(220, Math.min(400, gridSize * 1.6)));
-
+  const width = useContinueWidth();
   return (
-    <section className="continue" aria-label={t("continue.title")}>
-      <h2>{t("continue.title")}</h2>
-      <div className="continue-wrap">
-        <div ref={rowRef} className="continue-row" onScroll={update} style={{ ["--card-w" as string]: `${width}px` }}>
-          {items.map((item) => (
-            <ContinueCard key={item.id} item={item} />
-          ))}
-        </div>
-        {edges.left && (
-          <button className="continue-arrow left" onClick={() => scroll(-1)} title={t("continue.previous")}>
-            <ChevronLeft size={22} />
-          </button>
-        )}
-        {edges.right && (
-          <button className="continue-arrow right" onClick={() => scroll(1)} title={t("continue.next")}>
-            <ChevronRight size={22} />
-          </button>
-        )}
-      </div>
-    </section>
+    <ScrollRow title={t("continue.title")} cardWidth={width}>
+      {items.map((item) => (
+        <ContinueCard key={item.id} item={item} />
+      ))}
+    </ScrollRow>
   );
 }

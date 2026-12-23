@@ -13,6 +13,10 @@
 >   episodios o temporadas como vistos, y "Ver S01E03" / "Continuar S01E03".
 > - El reproductor integrado marca el episodio como visto al pasar del umbral y, al acabar, empieza el siguiente
 >   (se puede quitar en Ajustes → Reproductor).
+> - **Saltar cabecera, resumen y créditos** en el reproductor integrado (tecla S). Usa los capítulos del archivo y, si no
+>   los trae, encuentra la sintonía comparando el sonido con otros episodios de la temporada (la primera vez tarda unos
+>   segundos; después queda guardado). En los créditos finales, el botón pasa al siguiente episodio y da este por visto.
+>   En Ajustes → Reproductor se puede hacer que las cabeceras se salten solas, o quitarlo.
 > - Una sola app para todo: la primera vez importa también la biblioteca de K-Movies (películas, historial, progreso).
 > - **Actualizaciones** dentro de la app: comprueba las Releases de GitHub al abrir, verifica el SHA-256 y se reinicia
 >   con la versión nueva.
@@ -24,9 +28,15 @@
 >   series en emisión y aviso de episodios nuevos.
 > - **Listas de YouTube**: se vincula una lista oficial a una temporada (p. ej. los especiales) y cada vídeo se empareja
 >   con su episodio; se ven en el reproductor de YouTube de la app. No descarga nada.
+> - **Inicio**: por dónde vas a lo grande y a un clic de seguir, y debajo seguir viendo (películas y series juntas),
+>   añadido hace poco, próximos estrenos, series por empezar, películas sin ver, podcasts a medias y Pendientes. Su
+>   buscador mira en toda la biblioteca.
+> - **Barra lateral** con todas las páginas (se puede recoger; en ventanas estrechas se recoge sola). Ctrl+1, Ctrl+2…
+>   abren cada página por orden.
 > - **Calendario de estrenos** de tus series y **estadísticas** (horas, episodios, películas, series terminadas,
 >   rachas, horas por mes, series más vistas).
-> - **Recomendaciones** de TMDb en cada ficha, con un clic para añadirlas a Pendientes.
+> - **Recomendaciones** de TMDb en cada ficha y en Inicio ("Porque viste…", a partir de lo último que has visto), con un
+>   clic para añadirlas a Pendientes.
 > - **Copia de seguridad** diaria de la base de datos (por defecto en `G:\Series Hub Backup`, se guardan 14).
 > - **Podcasts** de tus series y películas: se pega el enlace de una lista de YouTube (p. ej. el podcast oficial de
 >   *Alien: Earth*) y se enlaza sola con la serie de la biblioteca. Portada, episodios con duración, fecha y
@@ -98,8 +108,10 @@ historial, Letterboxd y sincronización con K-Log.
 | Biblioteca | Flechas · Re Pág / Av Pág · Inicio / Fin | Moverse por los pósters |
 | | Intro · P | Abrir la ficha · Reproducir |
 | | Ctrl+F o / | Buscar |
+| | Ctrl+1 … Ctrl+8 | Ir a cada página de la barra lateral |
 | Ficha | P · Esc | Reproducir · Cerrar |
 | Reproductor | Espacio o K | Pausa |
+| | S | Saltar la cabecera, el resumen o los créditos |
 | | ← → (con Mayús: 1 min) | Retroceder / avanzar 10 s |
 | | ↑ ↓ o rueda del ratón · M | Volumen · Silenciar |
 | | F o Intro · T · Esc | Pantalla completa · Siempre encima · Salir |

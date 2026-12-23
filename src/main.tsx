@@ -1,11 +1,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import React from "react";
 import ReactDOM from "react-dom/client";
-import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { Player } from "./components/Player";
 import { api } from "./api";
-import { defaultMetadataLanguage, defaultPlayerLanguages } from "./components/Settings";
+import { defaultMetadataLanguage, defaultPlayerLanguages } from "./languages";
 import i18n, { initI18n } from "./i18n";
 import { useStore } from "./store";
 import { installTooltips } from "./tooltips";
@@ -90,6 +88,7 @@ async function boot() {
   if (isPlayer) {
     // Fondo transparente: el vídeo lo dibuja mpv debajo de la interfaz.
     document.documentElement.classList.add("player-mode");
+    const { Player } = await import("./components/Player");
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <ErrorBoundary>
         <Player />
@@ -97,7 +96,8 @@ async function boot() {
     );
     return;
   }
-  await useStore.getState().init();
+  // El reproductor y la ventana principal van en archivos aparte: cada ventana carga solo el suyo.
+  const [{ default: App }] = await Promise.all([import("./App"), useStore.getState().init()]);
   await syncMetadataLanguage(settings);
   // Igual con los idiomas del reproductor integrado.
   if (settings.audioLang == null) {

@@ -17,10 +17,13 @@ export function ActiveFilters({ count }: { count: number }) {
   const query = useStore((s) => s.query);
   const setFilters = useStore((s) => s.setFilters);
   const clear = useStore((s) => s.clearFilters);
-  const view = useStore((s) => s.view);
+  const view = useStore((s) => s.page);
   const watchedMode = useStore((s) => s.watchedMode);
   const setWatchedMode = useStore((s) => s.setWatchedMode);
 
+  // La búsqueda de Inicio es en todo, sin filtros: ni se enseñan ni se borran desde ahí.
+  const search = view === "home";
+  const clearQuery = useStore((s) => s.setQuery);
   const chips: Chip[] = [];
   for (const facet of LIST_FACETS) {
     for (const v of filters[facet]) {
@@ -38,13 +41,14 @@ export function ActiveFilters({ count }: { count: number }) {
     chips.push({ key: "subs", label: t(filters.subs === "yes" ? "filters.withSubs" : "filters.withoutSubs"), remove: (f) => ({ ...f, subs: "all" }) });
   if (filters.unmatched) chips.push({ key: "unmatched", label: t("filters.unmatched"), remove: (f) => ({ ...f, unmatched: false }) });
 
-  const any = activeFilterCount(filters) > 0 || query.trim() !== "";
+  const any = (!search && activeFilterCount(filters) > 0) || query.trim() !== "";
 
   return (
     <div className="active-filters">
+      <h1 className="list-title">{t(view === "home" ? "home.results" : `nav.${view}`)}</h1>
       <span className="result-count">{t("grid.count", { count })}</span>
       <AnimatePresence initial={false}>
-        {chips.map((c) => (
+        {(search ? [] : chips).map((c) => (
           <motion.button
             layout
             key={c.key}
@@ -61,8 +65,8 @@ export function ActiveFilters({ count }: { count: number }) {
         ))}
       </AnimatePresence>
       {any && (
-        <button className="link-btn" onClick={clear}>
-          {t("filters.clearAll")}
+        <button className="link-btn" onClick={() => (search ? clearQuery("") : clear())}>
+          {t(search ? "toolbar.clearSearch" : "filters.clearAll")}
         </button>
       )}
       {view === "watched" && (

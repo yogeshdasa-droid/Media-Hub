@@ -1,4 +1,4 @@
-import { BookmarkCheck, BookmarkPlus, Loader2 } from "lucide-react";
+import { BookmarkCheck, BookmarkPlus, Check, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorText } from "../actions";
@@ -6,72 +6,85 @@ import { api, cachedTmdbImage, type Item, type Recommendation } from "../api";
 import { useWheelScrollX } from "../hooks";
 import { useStore } from "../store";
 
-/** "Si te gustó…": recomendaciones de TMDb. Las que ya tienes abren su ficha; las demás se añaden a Pendientes. */
+/** Una recomendación de TMDb: si ya la tienes abre su ficha; si no, se añade a Pendientes. */
+export function RecCard({ rec }: { rec: Recommendation }) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  // De la biblioteca de ahora mismo: al añadirla (o quitarla) la tarjeta cambia sola.
+  const own = useStore((s) => s.items.find((i) => i.kind === rec.kind && i.tmdbId === rec.id));
+  const poster = cachedTmdbImage(rec.posterPath, "w342");
+
+  const onClick = async () => {
+    if (own) return useStore.getState().select(own.id);
+    setBusy(true);
+    try {
+      await api.addItem(rec.id, "pending", rec.kind);
+      await useStore.getState().refreshItems();
+    } catch (e) {
+      useStore.getState().pushNotice({ kind: "actionError", title: "", itemId: null, detail: errorText(String(e)) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const state = own ? t(own.watchlist && own.fileCount === 0 ? "recs.pending" : "recs.inLibrary") : null;
+  return (
+    <div className="rec-card" title={rec.overview || rec.title}>
+      <button
+        className="rec-poster"
+        onClick={() => void onClick()}
+        disabled={busy}
+        aria-label={`${rec.title}: ${own ? t("recs.open") : t("detail.addPending")}`}
+      >
+        {poster ? <img src={poster} alt="" loading="lazy" decoding="async" /> : <span>{rec.title}</span>}
+        <span className={own ? "rec-badge have" : "rec-badge"}>
+          {busy ? (
+            <Loader2 size={14} className="spin" />
+          ) : !own ? (
+            <BookmarkPlus size={14} />
+          ) : own.fileCount > 0 ? (
+            <Check size={14} />
+          ) : (
+            <BookmarkCheck size={14} />
+          )}
+        </span>
+        <span className="rec-action">{own ? t("recs.open") : t("detail.addPending")}</span>
+      </button>
+      <strong>{rec.title}</strong>
+      <small>{[rec.year, state].filter(Boolean).join(" · ")}</small>
+    </div>
+  );
+}
+
+/** "Si te gustó…": recomendaciones de TMDb en la ficha. */
 export function Recommendations({ item }: { item: Item }) {
   const { t } = useTranslation();
   const hasKey = useStore((s) => !!s.settings.tmdbKey);
   const [list, setList] = useState<Recommendation[] | null>(null);
-  const [busy, setBusy] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   useWheelScrollX(rowRef, [list]);
 
-  const load = () => api.recommendations(item.id).then(setList, () => setList([]));
   useEffect(() => {
     if (!item.tmdbId || !hasKey) return;
+    let current = true;
     setList(null);
-    void load();
+    api.recommendations(item.id).then(
+      (l) => current && setList(l),
+      () => current && setList([]),
+    );
+    return () => {
+      current = false;
+    };
   }, [item.id, item.tmdbId]);
 
   if (!list || list.length === 0) return null;
-
-  const add = async (r: Recommendation) => {
-    setBusy(r.id);
-    setError(null);
-    try {
-      await api.addItem(r.id, "pending", r.kind);
-      await useStore.getState().refreshItems();
-      await load();
-    } catch (e) {
-      setError(errorText(String(e)));
-    } finally {
-      setBusy(null);
-    }
-  };
-
   return (
     <section className="detail-section recs">
       <h3>{t("recs.title")}</h3>
-      {error && <p className="hint error">{error}</p>}
       <div className="rec-row" ref={rowRef}>
-        {list.map((r) => {
-          const poster = cachedTmdbImage(r.posterPath, "w185");
-          return (
-            <div key={r.id} className="rec-card" title={r.overview || r.title}>
-              <button
-                className="rec-poster"
-                onClick={() => (r.itemId ? useStore.getState().select(r.itemId) : void add(r))}
-                disabled={busy != null}
-              >
-                {poster ? <img src={poster} alt="" loading="lazy" /> : <span>{r.title}</span>}
-                <span className={r.itemId ? "rec-badge have" : "rec-badge"}>
-                  {busy === r.id ? (
-                    <Loader2 size={14} className="spin" />
-                  ) : r.itemId ? (
-                    <BookmarkCheck size={14} />
-                  ) : (
-                    <BookmarkPlus size={14} />
-                  )}
-                </span>
-              </button>
-              <strong>{r.title}</strong>
-              <small>
-                {r.year ?? ""}
-                {r.itemId ? ` · ${r.watchlist ? t("recs.pending") : t("recs.inLibrary")}` : ""}
-              </small>
-            </div>
-          );
-        })}
+        {list.map((r) => (
+          <RecCard key={r.id} rec={r} />
+        ))}
       </div>
       <p className="hint small">{t("recs.hint")}</p>
     </section>

@@ -337,6 +337,13 @@ export interface Track {
   "external-filename"?: string;
 }
 
+/** Un tramo del vídeo que se puede saltar, en segundos. */
+export interface Segment {
+  kind: "recap" | "intro" | "credits";
+  start: number;
+  end: number;
+}
+
 /** Estado del reproductor integrado (evento `player-state`). */
 export interface PlayerState {
   itemId: number;
@@ -362,6 +369,12 @@ export interface PlayerState {
   /** Proporción forzada (`16:9`) y recorte (`2.39:1`) de esta sesión; vacío = por defecto. */
   aspect: string;
   crop: string;
+  /** Lo que se puede saltar (llega un poco después de abrir el vídeo). */
+  segments: Segment[];
+  /** Hay un episodio detrás de este. */
+  hasNext: boolean;
+  /** Ajuste "Saltar cabeceras". */
+  skip: "button" | "auto" | "off";
 }
 
 /** Qué hacer si el archivo ya existe en el destino. */
@@ -465,7 +478,11 @@ export const api = {
     /** Recorta la imagen a esa proporción (`2.39:1`; vacío = sin recorte). */
     crop: (ratio: string) => invoke<void>("player_crop", { ratio }),
     close: () => invoke<void>("player_close"),
+    /** Da este episodio por visto y abre el siguiente. */
+    next: () => invoke<void>("player_next"),
   },
+  /** Busca ya la cabecera de ese episodio (en segundo plano), porque seguramente se vea ahora. */
+  prepareSegments: (fileId: number) => invoke<void>("prepare_segments", { fileId }),
   /** Trae al frente el reproductor integrado de esa película (`false` si no se está viendo en él). */
   focusPlayer: (itemId: number) => invoke<boolean>("player_focus", { itemId }),
   /** La interfaz ya ha pintado: se enseña la ventana (o se queda en el icono al iniciar minimizado). */

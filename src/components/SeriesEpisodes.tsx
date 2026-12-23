@@ -1,6 +1,6 @@
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Check, CheckCheck, FolderOpen, Languages, ListVideo, Loader2, Play, Search, Tv, TvMinimalPlay, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { play } from "../actions";
 import { api, cachedTmdbImage, episodeCode, parseDbDate, type Episode, type Item } from "../api";
@@ -28,12 +28,6 @@ export function SeriesEpisodes({ item, episodes, onError }: { item: Item; episod
   useEffect(() => {
     if (!seasons.includes(season) && seasons.length) setSeason(seasons[0]);
   }, [seasons]);
-
-  // El episodio que toca, a la vista.
-  const nextRef = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    nextRef.current?.scrollIntoView({ block: "nearest" });
-  }, []);
 
   const [onlyMissing, setOnlyMissing] = useState(false);
   const [linking, setLinking] = useState(false);
@@ -163,7 +157,6 @@ export function SeriesEpisodes({ item, episodes, onError }: { item: Item; episod
           return (
             <li
               key={`${e.season}-${e.episode}`}
-              ref={isNext ? nextRef : undefined}
               className={["episode", watched && "watched", isNext && "next", !playable && "missing"].filter(Boolean).join(" ")}
             >
               <button

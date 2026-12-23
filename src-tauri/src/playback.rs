@@ -158,12 +158,13 @@ fn episode_title(conn: &rusqlite::Connection, series: &str, file_id: i64) -> Res
 }
 
 /// Al acabar un episodio en el reproductor integrado: abre el siguiente (ajuste `autoNextEpisode`,
-/// activado por defecto), en pantalla completa si el anterior lo estaba.
-pub fn play_next(app: &AppHandle, item_id: i64, file_id: i64, fullscreen: bool) {
+/// activado por defecto), en pantalla completa si el anterior lo estaba. `asked`: lo ha pedido con el
+/// botón "Siguiente episodio", así que el ajuste da igual.
+pub fn play_next(app: &AppHandle, item_id: i64, file_id: i64, fullscreen: bool, asked: bool) {
     let state = app.state::<AppState>();
     let next = {
         let conn = state.db();
-        if db::setting(&conn, "autoNextEpisode").ok().flatten().is_some_and(|v| v == "false") {
+        if !asked && db::setting(&conn, "autoNextEpisode").ok().flatten().is_some_and(|v| v == "false") {
             return;
         }
         db::episode_after(&conn, file_id).ok().flatten()
@@ -304,6 +305,14 @@ impl Tracker {
             s.paused = paused;
             s.watched = watched;
         });
+    }
+
+    /// Se da por visto aunque no llegue al umbral (en los créditos se ha pasado al siguiente).
+    pub fn complete(&mut self) {
+        if !self.watched {
+            self.watched = true;
+            mark_watched(&self.app, self.item_id, self.file_id);
+        }
     }
 
     /// El reproductor se ha cerrado: se guarda dónde se quedó (o se marca como vista).

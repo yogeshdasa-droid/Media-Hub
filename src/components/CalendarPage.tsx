@@ -1,29 +1,22 @@
-import { CalendarDays, Check, HardDrive, Loader2, Plus, X } from "lucide-react";
-import { motion } from "motion/react";
+import { CalendarDays, Check, HardDrive, Loader2, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, episodeCode, fileUrl, parseDbDate, type CalendarEntry } from "../api";
 import { useStore } from "../store";
-import { formatDate } from "../util";
-
-const localDay = (offset = 0) => {
-  const d = new Date();
-  d.setDate(d.getDate() + offset);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
+import { airsIn, daysUntil, formatDate, localDay } from "../util";
 
 /** Calendario de estrenos de tus series: lo emitido hace poco y lo que viene. */
-export function CalendarDialog() {
+export function CalendarPage() {
   const { t } = useTranslation();
   const items = useStore((s) => s.items);
   const { openDialog, select } = useStore.getState();
-  const close = () => openDialog(null);
+  const revision = useStore((s) => s.revision);
   const [entries, setEntries] = useState<CalendarEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api.calendar().then(setEntries, (e) => setError(String(e)));
-  }, []);
+  }, [revision]);
 
   const posters = useMemo(() => new Map(items.map((i) => [i.id, fileUrl(i.poster)])), [items]);
   const today = localDay();
@@ -52,7 +45,6 @@ export function CalendarDialog() {
       return a.title.localeCompare(b.title);
     });
   }, [items]);
-  const daysTo = (d: string) => Math.round((Date.parse(`${d}T00:00:00`) - Date.parse(`${today}T00:00:00`)) / 86_400_000);
   const follow = () => openDialog({ kind: "search", mode: "pending", mediaKind: "series", query: "" });
 
   const dayLabel = (d: string) => {
@@ -62,18 +54,13 @@ export function CalendarDialog() {
     return formatDate(parseDbDate(d), { weekday: "long", day: "numeric", month: "long" });
   };
 
-  const open = (id: number) => {
-    close();
-    select(id);
-  };
-
   const renderGroup = ([day, list]: [string, CalendarEntry[]]) => (
     <div key={day} className={day === today ? "cal-day today" : "cal-day"}>
       <h4>{dayLabel(day)}</h4>
       <ul>
         {list.map((e) => (
           <li key={`${e.itemId}-${e.season}-${e.episode}`}>
-            <button className="cal-entry" onClick={() => open(e.itemId)}>
+            <button className="cal-entry" onClick={() => select(e.itemId)}>
               {posters.get(e.itemId) ? <img src={posters.get(e.itemId)!} alt="" loading="lazy" /> : <span className="cal-poster" />}
               <span className="cal-text">
                 <strong>{e.show}</strong>
@@ -99,25 +86,16 @@ export function CalendarDialog() {
   );
 
   return (
-    <motion.div className="modal-backdrop" onClick={close} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <motion.div
-        className="modal calendar-dialog"
-        onClick={(e) => e.stopPropagation()}
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: 12 }}
-      >
-        <header className="modal-header">
-          <h2>
-            <CalendarDays size={18} /> {t("calendar.title")}
-          </h2>
-          <button className="icon-btn" onClick={close} title={t("common.close")}>
-            <X size={18} />
-          </button>
-        </header>
-        <div className="modal-body">
-          {error && <p className="hint error">{error}</p>}
-          {!entries && !error && <Loader2 size={20} className="spin" />}
+    <div className="page calendar-page">
+      <header className="page-head">
+        <h1>
+          <CalendarDays size={22} /> {t("calendar.title")}
+        </h1>
+      </header>
+      {error && <p className="hint error">{error}</p>}
+      {!entries && !error && <Loader2 size={20} className="spin" />}
+      <div className="cal-columns">
+        <div>
           {entries && upcoming.length === 0 && <p className="hint">{t("calendar.empty")}</p>}
           {upcoming.length > 0 && (
             <section>
@@ -126,37 +104,6 @@ export function CalendarDialog() {
             </section>
           )}
           {early > 0 && <p className="hint small">{t("calendar.early", { count: early })}</p>}
-          <section className="cal-following">
-            <div className="cal-following-head">
-              <h3>{t("calendar.following")}</h3>
-              <button className="btn small" onClick={follow}>
-                <Plus size={15} /> {t("calendar.follow")}
-              </button>
-            </div>
-            <p className="hint small">{t("calendar.followHint")}</p>
-            <ul>
-              {following.map((i) => {
-                const n = i.nextAir ? daysTo(i.nextAir.airDate) : null;
-                return (
-                  <li key={i.id}>
-                    <button className="cal-entry" onClick={() => open(i.id)}>
-                      {posters.get(i.id) ? <img src={posters.get(i.id)!} alt="" loading="lazy" /> : <span className="cal-poster" />}
-                      <span className="cal-text">
-                        <strong>{i.title}</strong>
-                        <small>
-                          {i.nextAir
-                            ? `${episodeCode(i.nextAir.season, i.nextAir.episode)}${i.nextAir.title ? ` · ${i.nextAir.title}` : ""} · ${formatDate(parseDbDate(i.nextAir.airDate))}`
-                            : t("calendar.noDate")}
-                        </small>
-                      </span>
-                      {n != null && <span className={n <= 7 ? "cal-tag disk" : "cal-tag"}>{n <= 0 ? t("calendar.today") : n === 1 ? t("calendar.tomorrow") : t("calendar.inDays", { count: n })}</span>}
-                      {i.fileCount === 0 && <span className="cal-tag">{t("calendar.pendingTag")}</span>}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
           {past.length > 0 && (
             <section className="cal-past">
               <h3>{t("calendar.recent")}</h3>
@@ -165,7 +112,38 @@ export function CalendarDialog() {
           )}
           {entries && entries.length > 0 && <p className="hint small">{t("calendar.hint")}</p>}
         </div>
-      </motion.div>
-    </motion.div>
+        <section className="cal-following">
+          <div className="cal-following-head">
+            <h3>{t("calendar.following")}</h3>
+            <button className="btn small" onClick={follow}>
+              <Plus size={15} /> {t("calendar.follow")}
+            </button>
+          </div>
+          <p className="hint small">{t("calendar.followHint")}</p>
+          <ul>
+            {following.map((i) => {
+              const n = i.nextAir ? daysUntil(i.nextAir.airDate) : null;
+              return (
+                <li key={i.id}>
+                  <button className="cal-entry" onClick={() => select(i.id)}>
+                    {posters.get(i.id) ? <img src={posters.get(i.id)!} alt="" loading="lazy" /> : <span className="cal-poster" />}
+                    <span className="cal-text">
+                      <strong>{i.title}</strong>
+                      <small>
+                        {i.nextAir
+                          ? `${episodeCode(i.nextAir.season, i.nextAir.episode)}${i.nextAir.title ? ` · ${i.nextAir.title}` : ""} · ${formatDate(parseDbDate(i.nextAir.airDate))}`
+                          : t("calendar.noDate")}
+                      </small>
+                    </span>
+                    {n != null && <span className={n <= 7 ? "cal-tag disk" : "cal-tag"}>{airsIn(n)}</span>}
+                    {i.fileCount === 0 && <span className="cal-tag">{t("calendar.pendingTag")}</span>}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      </div>
+    </div>
   );
 }

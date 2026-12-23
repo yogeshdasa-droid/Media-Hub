@@ -4,6 +4,13 @@ export type View = "library" | "series" | "pending" | "watched";
 
 export const VIEWS: View[] = ["series", "library", "pending", "watched"];
 
+/** Páginas de la barra lateral: las listas (`View`) y las que no son una rejilla. */
+export type Page = View | "home" | "podcasts" | "calendar" | "stats";
+
+export const PAGES: Page[] = ["home", "series", "library", "podcasts", "pending", "watched", "calendar", "stats"];
+
+export const isView = (page: Page): page is View => VIEWS.includes(page as View);
+
 export type SortKey =
   | "title"
   | "added"
@@ -132,7 +139,7 @@ const inRange = (v: number | null, r: Range | null) => !r || (v != null && v >= 
  * categorías tienen que cumplirse todas (Y). Los géneros son la excepción: elegir
  * "Comedia" y "Romance" busca películas que sean las dos cosas.
  */
-export function matches(item: Item, f: Filters, query: string): boolean {
+export function matches(item: Item, f: Filters, words: string[]): boolean {
   for (const facet of LIST_FACETS) {
     const wanted = f[facet];
     if (!wanted.length) continue;
@@ -149,13 +156,38 @@ export function matches(item: Item, f: Filters, query: string): boolean {
   if (f.subs === "yes" && !item.hasSubs) return false;
   if (f.subs === "no" && item.hasSubs) return false;
   if (f.unmatched && item.matched > 0) return false;
-  if (query) {
-    const haystack = fold(
-      [item.title, item.originalTitle ?? "", item.year ?? "", ...item.directors, ...item.cast].join(" "),
-    );
-    if (!fold(query).split(/\s+/).every((word) => haystack.includes(word))) return false;
+  return matchesQuery(item, words);
+}
+
+/** Lo escrito en el buscador, en palabras sueltas (se calcula una vez, no por cada película). */
+export const queryWords = (query: string): string[] => fold(query).split(/\s+/).filter(Boolean);
+
+/** Texto de cada ficha ya preparado para buscar. Quitar acentos es lo caro, y se repetía en cada tecla. */
+const haystacks = new WeakMap<Item, string>();
+
+function matchesQuery(item: Item, words: string[]): boolean {
+  if (!words.length) return true;
+  let haystack = haystacks.get(item);
+  if (haystack == null) {
+    haystack = fold([item.title, item.originalTitle ?? "", item.year ?? "", ...item.directors, ...item.cast].join(" "));
+    haystacks.set(item, haystack);
   }
-  return true;
+  return words.every((word) => haystack.includes(word));
+}
+
+/** Búsqueda en toda la biblioteca: primero las que coinciden por el título y luego por director o reparto. */
+export function searchAll(items: Item[], query: string): Item[] {
+  const words = queryWords(query);
+  const start = words.join(" ");
+  const rank = (i: Item) => {
+    const title = fold(i.title);
+    return title.startsWith(start) ? 0 : words.every((w) => title.includes(w)) ? 1 : 2;
+  };
+  return items
+    .filter((i) => matchesQuery(i, words))
+    .map((item) => ({ item, rank: rank(item) }))
+    .sort((a, b) => a.rank - b.rank || collator.compare(a.item.title, b.item.title))
+    .map((r) => r.item);
 }
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true, ignorePunctuation: true });
@@ -193,7 +225,10 @@ export function sortItems(items: Item[], key: SortKey, desc: boolean): Item[] {
     if (vb == null && va != null) return -1;
     let c = 0;
     if (va != null && vb != null) {
-      c = typeof va === "number" && typeof vb === "number" ? va - vb : collator.compare(String(va), String(vb));
+      if (typeof va === "number" && typeof vb === "number") c = va - vb;
+      else if (key === "title") c = collator.compare(String(va), String(vb));
+      // Las fechas (`AAAA-MM-DD…`) se ordenan bien tal cual, y mucho más rápido.
+      else c = va < vb ? -1 : va > vb ? 1 : 0;
     }
     return c !== 0 ? c * dir : collator.compare(a.title, b.title);
   });

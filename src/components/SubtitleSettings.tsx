@@ -2,11 +2,11 @@ import { RotateCcw } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { fileUrl } from "../api";
+import { PLAYER_LANGS } from "../languages";
 import { useStore } from "../store";
 import { displayName, formatNumber } from "../util";
 
 /** Idiomas que se pueden preferir (los mismos que entiende el backend en `lang_tags`). */
-export const PLAYER_LANGS = ["es", "en", "fr", "de", "it", "pt", "ca", "ja", "ko", "zh", "ru"];
 
 const SUB_COLORS = [
   { key: "white", value: "#FFFFFF" },

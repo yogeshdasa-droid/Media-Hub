@@ -270,9 +270,9 @@ export async function addLibraryFolder() {
   });
   if (kind !== "movies" && kind !== "series") return;
   await api.addLibrary(dir, kind);
-  const { refreshLibraries, setView } = useStore.getState();
+  const { refreshLibraries, setPage } = useStore.getState();
   await refreshLibraries();
-  setView(kind === "series" ? "series" : "library");
+  setPage(kind === "series" ? "series" : "library");
   void api.startScan();
 }
 

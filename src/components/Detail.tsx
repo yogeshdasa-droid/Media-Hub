@@ -25,7 +25,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { deleteFile, deleteMovie, errorText, playLabel, transferFile, unmarkWatched } from "../actions";
 import { api, cachedTmdbImage, episodeCode, fileUrl, parseDbDate, type Item, type ItemDetail } from "../api";
-import { useNowPlaying, useWheelScrollX } from "../hooks";
+import { useNowPlaying, useWheelScrollX, usePrepareNext } from "../hooks";
 import { useStore } from "../store";
 import { podcastTitle, usePodcasts } from "../podcasts";
 import {
@@ -77,14 +77,23 @@ export function Detail({ item }: { item: Item }) {
   const allPodcasts = usePodcasts((s) => s.list);
   const podcasts = useMemo(() => allPodcasts.filter((p) => p.itemId === item.id), [allPodcasts, item.id]);
 
-  // Se recarga también cuando cambia la ficha (p. ej. tras actualizar la información).
+  // Se recarga con cada aviso de cambios (p. ej. tras actualizar la información o vincular una lista).
+  const revision = useStore((s) => s.revision);
   useEffect(() => {
     let alive = true;
     api.getItem(item.id).then((d) => alive && setDetail(d), console.error);
     return () => {
       alive = false;
     };
-  }, [item]);
+  }, [item.id, revision]);
+
+  // Cada ficha se abre por arriba, también al pasar de una a otra (desde las recomendaciones).
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [item.id]);
+
+  usePrepareNext(item, 600);
 
   const close = () => {
     const card = document.querySelector<HTMLElement>(`[data-poster-id="${item.id}"]`);
@@ -147,7 +156,7 @@ export function Detail({ item }: { item: Item }) {
   const play = (opts: { fileId?: number; fromStart?: boolean } = {}) => void run(() => api.playItem(item.id, opts));
 
   return (
-    <div className="detail" role="dialog" aria-modal="true" aria-label={item.title}>
+    <div className="detail" role="dialog" aria-label={item.title}>
       <div className="detail-backdrop">
         {backdrop && <img key={backdrop} src={backdrop} alt="" />}
         <div className="detail-shade" />
@@ -156,7 +165,7 @@ export function Detail({ item }: { item: Item }) {
         <X size={20} />
       </button>
 
-      <div className="detail-scroll">
+      <div className="detail-scroll" ref={scrollRef}>
         {item.matched === 0 && (
           <div className="detail-banner">
             <TriangleAlert size={18} />
@@ -248,10 +257,7 @@ export function Detail({ item }: { item: Item }) {
                 <button
                   key={p.id}
                   className="btn podcast-btn"
-                  onClick={() => {
-                    useStore.getState().select(null);
-                    usePodcasts.getState().show(p.id);
-                  }}
+                  onClick={() => usePodcasts.getState().show(p.id)}
                   title={podcastTitle(p)}
                 >
                   <Mic size={18} />

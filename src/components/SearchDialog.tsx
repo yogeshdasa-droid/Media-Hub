@@ -155,9 +155,9 @@ export function SearchDialog({ mode, itemId, fileId, mediaKind: initialKind, que
                   {c.overview && <p>{c.overview}</p>}
                   {k && (
                     <div className="result-tags">
-                      {k.library && <span>{t(kind === "series" ? "views.series" : "views.library")}</span>}
-                      {k.pending && <span>{t("views.pending")}</span>}
-                      {k.watched && <span>{t("views.watched")}</span>}
+                      {k.library && <span>{t(kind === "series" ? "nav.series" : "nav.library")}</span>}
+                      {k.pending && <span>{t("nav.pending")}</span>}
+                      {k.watched && <span>{t("nav.watched")}</span>}
                     </div>
                   )}
                 </div>
