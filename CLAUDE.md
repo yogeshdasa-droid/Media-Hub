@@ -8,7 +8,10 @@ hay que saber para seguir trabajando en ella.
 
 La 5.9.0 está publicada y no queda nada a medias. Fue una revisión entera: arreglos para no perder datos (escaneo,
 copias de archivos, podcasts, actualizaciones), volver a una copia de seguridad y diálogos que se manejan con el teclado.
+Lo siguiente está sin elegir.
 
+- **Sin probar en la app de verdad:** reproducir un podcast con la CSP puesta (el tráiler de YouTube sí se probó) y
+  desconectar un disco a mitad de un escaneo (solo tiene pruebas de Rust).
 - **Ideas sin decidir:** un cuadro de órdenes con Ctrl+K, colecciones automáticas en la barra lateral y pruebas
   automáticas de la interfaz dentro del repositorio.
 - **Descartado:** ver la biblioteca desde el móvil o la tele.
@@ -54,6 +57,9 @@ Para abrir la app **sin tocar la biblioteca real**:
 
 - Cambiar la base de datos es añadir una migración en `src-tauri/migrations` y a la lista de [db.rs](src-tauri/src/db.rs);
   las publicadas no se tocan. Antes de subir de versión se guarda la de antes al lado, como `serieshub-v<N>.db`.
+- Para volver a una versión anterior del programa (la 5.8.0 usa la base de datos 12): con la app cerrada, sacar de la
+  carpeta `serieshub.db`, `serieshub.db-wal` y `serieshub.db-shm`, y luego renombrar `serieshub-v12.db` a `serieshub.db`.
+  Si se queda el `-wal` de la otra, puede estropear la base de datos.
 - Copias diarias y vuelta atrás: [backup.rs](src-tauri/src/backup.rs).
 - El ejecutable final no tiene consola: lo que sale por `eprintln!` y los cierres inesperados van a `media-hub.log`, en la
   carpeta de datos. Los errores de TMDb se escriben sin la dirección, que lleva la clave.
