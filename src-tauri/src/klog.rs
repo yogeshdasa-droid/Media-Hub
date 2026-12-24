@@ -132,12 +132,18 @@ pub async fn sync(app: &AppHandle) -> Result<SyncResult> {
     };
     if !missing.is_empty() {
         let (client, language) = library::client(app)?;
-        for t in missing {
-            library::ensure_item(app, &client, &language, t).await?;
+        for t in &missing {
+            library::ensure_item(app, &client, &language, "movie", *t, library::no_link).await?;
         }
     }
     let received = {
         let conn = state.db();
+        // -- Hasta que se aplica lo recibido son fichas sin nada: si otra acción ha borrado alguna, a la próxima.
+        for t in missing {
+            if item_of(&conn, t)?.is_none() {
+                bail!("klog_busy");
+            }
+        }
         let tx = conn.unchecked_transaction()?;
         let n = apply(&tx, &changes)?;
         db::set_setting(&tx, "klogRev", &changes.rev.to_string())?;

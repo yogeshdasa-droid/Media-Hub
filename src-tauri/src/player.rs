@@ -450,7 +450,7 @@ impl SubStyle {
 /// Recupera las pistas y retardos de la última vez, si esas pistas siguen existiendo.
 fn restore_prefs(mpv: &Mpv, p: &db::FilePrefs) {
     let tracks: Vec<serde_json::Value> = mpv.get("track-list").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
-    let has = |kind: &str, id: &str| tracks.iter().any(|t| t["type"] == kind && t["id"].to_string() == id);
+    let has = |kind: &str, id: &str| tracks.iter().any(|t| t["type"] == kind && t["id"].as_i64().is_some_and(|n| id.parse() == Ok(n)));
     if let Some(aid) = p.aid.as_deref().filter(|id| has("audio", id)) {
         let _ = mpv.set("aid", aid);
     }
@@ -674,9 +674,22 @@ fn video_to_back(parent: isize) {
 /// Lo que se recuerda por archivo si se cambia a mano.
 const PER_FILE: &[&str] = &["aid", "sid", "audio-delay", "sub-delay", "sub-scale"];
 
+/// Lo único que manda la interfaz: saltar a un punto y sumar a una propiedad. mpv tiene órdenes que ejecutan
+/// programas o escriben archivos, y no tienen por qué poder llegar desde ahí.
+fn allowed(args: &[&str]) -> bool {
+    match args {
+        ["seek", to, rest @ ..] => to.parse::<f64>().is_ok() && rest.len() <= 1,
+        ["add", property, by] => SETTABLE.contains(property) && by.parse::<f64>().is_ok(),
+        _ => false,
+    }
+}
+
 pub fn command(app: &AppHandle, label: &str, args: &[String]) -> Result<()> {
     let s = session(app, label)?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if !allowed(&args) {
+        bail!("command not allowed: {args:?}");
+    }
     if args.first() == Some(&"add") && args.get(1).is_some_and(|p| PER_FILE.contains(p)) {
         s.touched.store(true, Ordering::SeqCst);
     }
@@ -815,23 +828,20 @@ pub fn close_all(app: &AppHandle) {
     }
 }
 
-/// Trae al frente la ventana del reproductor.
-pub fn focus(app: &AppHandle, label: &str) {
-    if let Some(w) = app.get_webview_window(label) {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+/// Trae al frente la ventana del reproductor, si sigue abierta.
+pub fn focus(app: &AppHandle, label: &str) -> bool {
+    let Some(w) = app.get_webview_window(label) else { return false };
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+    true
 }
 
 /// Trae al frente el reproductor de esa película, si se está viendo en el integrado.
 pub fn focus_item(app: &AppHandle, item_id: i64) -> bool {
     let label = sessions(app).iter().find(|(_, s)| s.item_id == item_id).map(|(l, _)| l.clone());
     match label {
-        Some(l) => {
-            focus(app, &l);
-            true
-        }
+        Some(l) => focus(app, &l),
         None => false,
     }
 }
@@ -863,6 +873,24 @@ mod tests {
     fn opts(pairs: &[(&str, &str)]) -> HashMap<&'static str, String> {
         let settings: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         preferences(&settings, &SubStyle::from_settings(&settings)).into_iter().collect()
+    }
+
+    #[test]
+    fn only_the_commands_the_interface_uses() {
+        for ok in [&["seek", "-10", "relative"][..], &["seek", "61.50", "absolute+exact"], &["seek", "5"], &["add", "sub-delay", "0.1"]] {
+            assert!(allowed(ok), "{ok:?}");
+        }
+        for bad in [
+            &["run", "calc.exe"][..],
+            &["loadfile", "C:/otro.mkv"],
+            &["screenshot-to-file", "C:/a.jpg"],
+            &["add", "script-opts", "1"],
+            &["seek", "x"],
+            &["set", "volume", "5"],
+            &[],
+        ] {
+            assert!(!allowed(bad), "{bad:?}");
+        }
     }
 
     #[test]

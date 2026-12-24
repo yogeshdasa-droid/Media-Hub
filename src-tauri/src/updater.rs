@@ -3,7 +3,7 @@
 //! su SHA-256 (la huella que da GitHub del archivo subido), se cambia por el que está en marcha
 //! (Windows deja renombrar un .exe abierto) y se reinicia.
 
-use crate::library;
+use crate::{library, net};
 use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 use serde_json::Value;
@@ -13,7 +13,7 @@ use tauri::AppHandle;
 const REPO: &str = "yogeshdasa-droid/Media-Hub";
 const ASSET: &str = "MediaHub.exe";
 
-#[derive(Serialize, serde::Deserialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Update {
     pub version: String,
@@ -72,40 +72,34 @@ pub async fn check(http: &reqwest::Client, current: &str) -> Result<Option<Updat
 
 /// Descarga e instala la actualización y reinicia Media Hub. El progreso sale como `updating`.
 pub async fn install(app: &AppHandle, http: &reqwest::Client, update: &Update) -> Result<()> {
-    use futures::StreamExt;
     use sha2::{Digest, Sha256};
 
     let exe = std::env::current_exe()?;
     let new = exe.with_extension("exe.new");
-    let mut resp = http.get(&update.url).send().await?.error_for_status()?.bytes_stream();
-    let mut bytes = Vec::with_capacity(update.size as usize);
     let total = update.size as usize;
     let mut last = 0;
-    while let Some(chunk) = resp.next().await {
-        bytes.extend_from_slice(&chunk?);
+    let bytes = net::download(http.get(&update.url), |done| {
         // Como mucho cada 512 KB, para no saturar la interfaz.
-        if bytes.len() - last > 512 * 1024 {
-            last = bytes.len();
-            library::emit(app, "updating", bytes.len(), total, Some(update.version.clone()));
+        if done - last > 512 * 1024 {
+            last = done;
+            library::emit(app, "updating", done, total, Some(update.version.clone()));
         }
-    }
-    if update.size > 0 && bytes.len() as u64 != update.size {
-        bail!("update_corrupt");
-    }
-    if let Some(expected) = update.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")) {
-        let got = format!("{:x}", Sha256::digest(&bytes));
-        if !got.eq_ignore_ascii_case(expected) {
-            bail!("update_corrupt");
-        }
-    }
-    // Un .exe de Windows empieza por "MZ".
-    if !bytes.starts_with(b"MZ") {
+    })
+    .await?;
+    if !valid(&bytes, update, &format!("{:x}", Sha256::digest(&bytes))) {
         bail!("update_corrupt");
     }
     tokio::fs::write(&new, &bytes).await?;
     replace(&exe, &new)?;
     library::emit(app, "done", 0, 0, None);
     Ok(())
+}
+
+/// ¿Es el programa que se subió a GitHub? Sin huella con la que compararlo, no se instala.
+fn valid(bytes: &[u8], update: &Update, sha256: &str) -> bool {
+    let expected = update.digest.as_deref().and_then(|d| d.strip_prefix("sha256:"));
+    // Un .exe de Windows empieza por "MZ".
+    bytes.len() as u64 == update.size && bytes.starts_with(b"MZ") && expected.is_some_and(|e| e.eq_ignore_ascii_case(sha256))
 }
 
 /// El .exe en marcha pasa a `.old` y el nuevo ocupa su sitio. Si algo falla, se deja como estaba.
@@ -144,6 +138,22 @@ mod tests {
         assert!(!newer("v5.1.0-series", "5.1.0"));
         assert!(!newer("v5.0.9", "5.1.0"));
         assert!(!newer("", "5.1.0"));
+    }
+
+    #[test]
+    fn only_the_published_file_is_installed() {
+        let update = |digest: Option<&str>| Update {
+            version: "9.0.0".into(),
+            notes: String::new(),
+            url: String::new(),
+            size: 4,
+            digest: digest.map(str::to_string),
+        };
+        assert!(valid(b"MZ12", &update(Some("sha256:ABC")), "abc"));
+        assert!(!valid(b"MZ12", &update(Some("sha256:abd")), "abc"));
+        assert!(!valid(b"MZ12", &update(None), "abc"));
+        assert!(!valid(b"MZ1", &update(Some("sha256:abc")), "abc"));
+        assert!(!valid(b"<htm", &update(Some("sha256:abc")), "abc"));
     }
 
     /// Contra la Release real de GitHub: `cargo test real_github -- --ignored --nocapture`.

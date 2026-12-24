@@ -1,79 +1,8 @@
-//! Copias de seguridad de la base de datos, estadísticas de lo visto y calendario de estrenos.
+//! Estadísticas de lo visto y calendario de estrenos.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
-
-/// Carpeta por defecto de las copias (la que pidió el usuario).
-pub const DEFAULT_BACKUP_DIR: &str = r"G:\Series Hub Backup";
-/// Cuántas copias diarias se guardan.
-const KEEP: usize = 14;
-
-// ---------------------------------------------------------------------------
-// Copias de seguridad
-// ---------------------------------------------------------------------------
-
-pub fn backup_dir(conn: &Connection) -> PathBuf {
-    crate::db::setting(conn, "backupDir")
-        .ok()
-        .flatten()
-        .filter(|d| !d.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_BACKUP_DIR))
-}
-
-/// Copia coherente de la base de datos (`VACUUM INTO`) como `serieshub-AAAA-MM-DD.db`; se quedan
-/// las últimas 14.
-pub fn backup(conn: &Connection, dir: &Path) -> Result<PathBuf> {
-    std::fs::create_dir_all(dir).with_context(|| format!("backup_dir_unavailable: {}", dir.display()))?;
-    let today: String = conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))?;
-    let path = dir.join(format!("serieshub-{today}.db"));
-    if path.exists() {
-        std::fs::remove_file(&path)?;
-    }
-    conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
-    conn.execute(
-        "INSERT OR REPLACE INTO settings (key, value) VALUES ('lastBackup', ?1)",
-        [&today],
-    )?;
-    prune(dir)?;
-    Ok(path)
-}
-
-fn prune(dir: &Path) -> Result<()> {
-    let mut copies: Vec<PathBuf> = std::fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("serieshub-") && n.ends_with(".db"))
-        })
-        .collect();
-    copies.sort();
-    while copies.len() > KEEP {
-        let _ = std::fs::remove_file(copies.remove(0));
-    }
-    Ok(())
-}
-
-/// Una copia al día como mucho (si la unidad está conectada y no se ha desactivado).
-pub fn auto_backup(conn: &Connection) -> Result<Option<PathBuf>> {
-    if crate::db::setting(conn, "autoBackup")?.as_deref() == Some("false") {
-        return Ok(None);
-    }
-    let today: String = conn.query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))?;
-    if crate::db::setting(conn, "lastBackup")?.as_deref() == Some(today.as_str()) {
-        return Ok(None);
-    }
-    let dir = backup_dir(conn);
-    // Unidad desconectada (p. ej. G: sin montar): no se intenta.
-    let root = dir.ancestors().last().map(Path::to_path_buf).unwrap_or_default();
-    if !root.as_os_str().is_empty() && !root.exists() {
-        return Ok(None);
-    }
-    backup(conn, &dir).map(Some)
-}
 
 // ---------------------------------------------------------------------------
 // Estadísticas
@@ -121,11 +50,10 @@ const EP_MIN: &str = "COALESCE(e.runtime, i.runtime, 40)";
 
 pub fn stats(conn: &Connection) -> Result<Stats> {
     let mut s = Stats::default();
-    let ep_from = format!(
-        "FROM episode_watches w JOIN items i ON i.id = w.item_id
+    let ep_from = "
+        FROM episode_watches w JOIN items i ON i.id = w.item_id
          LEFT JOIN episodes e ON e.item_id = w.item_id AND e.season = w.season AND e.episode = w.episode
-         WHERE i.kind = 'series'"
-    );
+         WHERE i.kind = 'series'";
     (s.episodes, s.series_minutes, s.series_started) = conn.query_row(
         &format!("SELECT COUNT(*), COALESCE(SUM({EP_MIN}), 0), COUNT(DISTINCT w.item_id) {ep_from}"),
         [],
@@ -310,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn stats_calendar_and_backup_on_test_db() {
+    fn stats_and_calendar_on_test_db() {
         let conn = Connection::open_in_memory().unwrap();
         crate::db::migrate_for_tests(&conn);
         conn.execute_batch(
@@ -330,13 +258,5 @@ mod tests {
         let cal = calendar(&conn).unwrap();
         assert_eq!(cal.len(), 1);
         assert_eq!((cal[0].episode, cal[0].on_disk), (3, false));
-
-        let dir = std::env::temp_dir().join("serieshub-backup-test");
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = backup(&conn, &dir).unwrap();
-        assert!(path.exists());
-        backup(&conn, &dir).unwrap(); // el mismo día: se reemplaza
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

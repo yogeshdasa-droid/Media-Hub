@@ -294,7 +294,7 @@ fn is_intro(m: &Match) -> bool {
 
 fn is_credits(m: &Match) -> bool {
     let seconds = m.length as f64 * STEP;
-    seconds >= 15.0 && seconds <= TAIL - 10.0 && m.errors <= 0.30
+    (15.0..=TAIL - 10.0).contains(&seconds) && m.errors <= 0.30
 }
 
 /// Qué trozo del episodio: el principio (cabecera) o el final (créditos).
@@ -325,7 +325,7 @@ impl Print {
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let rest = bytes.strip_prefix(MAGIC)?;
         let duration = f64::from_le_bytes(rest.get(..8)?.try_into().ok()?);
-        let values = rest[8..].chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let values = rest[8..].as_chunks().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
         Some(Print { duration, values })
     }
 }
@@ -371,7 +371,7 @@ fn audio(video: &Path, start: f64, length: f64, raw: &Path, cancelled: &(dyn Fn(
         }
         // Al cerrarse, mpv termina de escribir el archivo.
         drop(mpv);
-        let samples = std::fs::read(raw)?.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        let samples = std::fs::read(raw)?.as_chunks().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
         Ok((samples, duration))
     })();
     let _ = std::fs::remove_file(raw);
@@ -450,8 +450,11 @@ fn print_of(dir: &Path, file_id: i64, video: &Path, part: Part, cancelled: &(dyn
 /// Cuántos vecinos se comparan como mucho (el primer episodio de una temporada puede no llevar cabecera).
 const NEIGHBOURS: i64 = 3;
 
+/// Un archivo y sus vecinos (id y ruta).
+type Neighbourhood = (PathBuf, Vec<(i64, PathBuf)>);
+
 /// El archivo y sus vecinos de temporada, los más cercanos primero y a igual distancia el siguiente.
-fn neighbours(conn: &rusqlite::Connection, file_id: i64) -> Result<Option<(PathBuf, Vec<(i64, PathBuf)>)>> {
+fn neighbours(conn: &rusqlite::Connection, file_id: i64) -> Result<Option<Neighbourhood>> {
     let Some((item, season, first, last)) = db::file_episode(conn, file_id)? else { return Ok(None) };
     if season == 0 {
         return Ok(None);

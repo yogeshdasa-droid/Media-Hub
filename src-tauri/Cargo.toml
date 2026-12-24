@@ -1,6 +1,6 @@
 [package]
 name = "kmovies"
-version = "5.8.0"
+version = "5.9.0"
 description = "Media Hub — catálogo de series y películas (basado en K-Movies)"
 authors = ["Kobayashi82"]
 edition = "2024"
@@ -19,9 +19,10 @@ zstd = { version = "0.14.3", features = ["zstdmt"] }
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.40", features = ["bundled", "backup"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "stream"] }
 tokio = { version = "1", features = ["sync", "time", "fs", "macros"] }
 futures = "0.3"
@@ -33,7 +34,7 @@ anyhow = "1"
 trash = "5"
 libloading = "0.8"
 windows = { version = "0.62", features = ["Foundation", "Media", "Storage", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
 csv = "1.4.0"
 zip = { version = "9.0.4", default-features = false, features = ["deflate"] }
 notify = { version = "8.2.0", default-features = false }

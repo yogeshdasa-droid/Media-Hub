@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorText } from "../actions";
 import { api, type SubResult } from "../api";
+import { useModal } from "../modal";
 import { useStore } from "../store";
 import { formatNumber } from "../util";
 
@@ -18,6 +19,7 @@ export function SubtitlesDialog({ fileId, title }: { fileId: number; title: stri
   const settings = useStore((s) => s.settings);
   const { openDialog, setSetting, openSettings } = useStore.getState();
   const close = () => openDialog(null);
+  const box = useModal(close);
   const [languages, setLanguages] = useState(() => defaultSubLanguages(settings));
   const [results, setResults] = useState<SubResult[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,7 +62,11 @@ export function SubtitlesDialog({ fileId, title }: { fileId: number; title: stri
   return (
     <motion.div className="modal-backdrop" onClick={close} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <motion.div
+        ref={box}
         className="modal subs-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("subs.title")}
         onClick={(e) => e.stopPropagation()}
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}

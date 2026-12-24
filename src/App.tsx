@@ -3,8 +3,8 @@ import { Download, Plus, SearchX } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { askFinished, checkForUpdates, importPaths, syncTray } from "./actions";
-import { api, onLibraryChanged, onNotice, onPlayback, onScanProgress, onTransfers } from "./api";
+import { askFinished, checkForUpdates, confirmQuit, importPaths, syncTray } from "./actions";
+import { api, onConfirmQuit, onLibraryChanged, onNotice, onPlayback, onScanProgress, onTransfers } from "./api";
 import { ActiveFilters } from "./components/ActiveFilters";
 import { Backdrop } from "./components/Backdrop";
 import { ChoiceDialog } from "./components/ChoiceDialog";
@@ -80,6 +80,7 @@ export default function App() {
       }),
       onTransfers(setTransfers),
       onPlayback(setPlaying),
+      onConfirmQuit(() => void confirmQuit()),
       onNotice((n) => (n.kind === "askFinished" && n.itemId ? void askFinished(n.itemId, n.title) : pushNotice(n))),
       // Arrastrar vídeos a la ventana los importa, como el botón Importar.
       getCurrentWebview().onDragDropEvent((e) => {

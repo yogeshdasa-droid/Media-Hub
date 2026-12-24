@@ -1,7 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { BookmarkMinus, BookmarkPlus, Check, EyeOff, FolderOpen, Info, Play, RefreshCw, RotateCcw, SearchCheck, Trash2 } from "lucide-react";
-import { api, episodeCode, type Conflict, type Item } from "./api";
+import { api, episodeCode, type Conflict, type Item, type Library } from "./api";
 import i18n from "./i18n";
 import { useStore, type Choice, type MenuEntry } from "./store";
 import { formatClock, heroTransition } from "./util";
@@ -42,6 +42,11 @@ async function withConflict(path: string, start: (conflict?: Conflict) => Promis
     const conflict = await askConflict(path);
     if (conflict) await start(conflict);
   }
+}
+
+/** Avisa de que algo no se ha podido hacer. */
+function actionError(e: unknown) {
+  useStore.getState().pushNotice({ kind: "actionError", title: "", itemId: null, detail: String(e) });
 }
 
 function reportError(e: unknown) {
@@ -164,10 +169,14 @@ export async function unmarkWatched(id: number, count: number) {
   await api.setWatched(id, false);
 }
 
-/** Texto legible para los códigos de error del backend. */
+/** Texto legible para los códigos de error del backend (`codigo` o `codigo: detalle`). */
 export function errorText(code: string | null): string {
-  const key = `errors.${code}`;
-  return code && i18n.exists(key) ? i18n.t(key) : (code ?? "");
+  if (!code) return "";
+  const [, name, detail] = /^(\w+)(?::\s*(.*))?$/s.exec(code) ?? [];
+  if (name && i18n.exists(`errors.${name}`)) return i18n.t(`errors.${name}`) + (detail ? ` (${detail})` : "");
+  // Lo que dice la librería de red cuando no hay conexión o el servidor no contesta.
+  if (/^(error sending request|deadline has elapsed|operation timed out)/.test(code)) return i18n.t("errors.network");
+  return code;
 }
 
 /** Borra la película: todos sus archivos y sus subtítulos externos van a la papelera. */
@@ -269,11 +278,34 @@ export async function addLibraryFolder() {
     ],
   });
   if (kind !== "movies" && kind !== "series") return;
-  await api.addLibrary(dir, kind);
+  try {
+    await api.addLibrary(dir, kind);
+  } catch (e) {
+    return actionError(e);
+  }
   const { refreshLibraries, setPage } = useStore.getState();
   await refreshLibraries();
   setPage(kind === "series" ? "series" : "library");
   void api.startScan();
+}
+
+/** Quita una carpeta de la biblioteca. Se pregunta: los archivos no se tocan, pero lo que se sabía de ellos sí se va. */
+export async function removeLibraryFolder(library: Library) {
+  const answer = await askChoice({
+    title: i18n.t("settings.removeTitle"),
+    message: i18n.t("settings.removeMessage", { path: library.path, count: library.fileCount }),
+    options: [
+      { value: "cancel", label: i18n.t("common.cancel") },
+      { value: "remove", label: i18n.t("settings.removeConfirm"), kind: "danger" },
+    ],
+  });
+  if (answer !== "remove") return;
+  try {
+    await api.removeLibrary(library.id);
+    await useStore.getState().refreshLibraries();
+  } catch (e) {
+    actionError(e);
+  }
 }
 
 /** Busca una versión nueva en GitHub y, si la hay, pregunta si instalarla. `manual`: también avisa si no la hay. */
@@ -282,7 +314,7 @@ export async function checkForUpdates(manual = false) {
   try {
     update = await api.checkUpdate();
   } catch (e) {
-    if (manual) useStore.getState().pushNotice({ kind: "actionError", title: "", itemId: null, detail: String(e) });
+    if (manual) actionError(e);
     return;
   }
   if (!update) {
@@ -304,10 +336,25 @@ export async function checkForUpdates(manual = false) {
   });
   if (answer !== "install") return;
   try {
-    await api.installUpdate(update);
+    await api.installUpdate();
   } catch (e) {
-    useStore.getState().pushNotice({ kind: "actionError", title: "", itemId: null, detail: errorText(String(e)) });
+    actionError(e);
   }
+}
+
+/** Se ha pedido salir con copias en marcha: ¿se cancelan? */
+export async function confirmQuit() {
+  // Si ya se está preguntando algo, no se tapa.
+  if (useStore.getState().choice) return;
+  const answer = await askChoice({
+    title: i18n.t("quit.title"),
+    message: i18n.t("quit.message"),
+    options: [
+      { value: "quit", label: i18n.t("quit.leave"), kind: "danger" },
+      { value: "stay", label: i18n.t("quit.stay"), kind: "primary" },
+    ],
+  });
+  if (answer === "quit") await api.quitApp();
 }
 
 /** Escanea en cuanto se pueda (si hay un escaneo o una importación en marcha, lo reintenta). Así se

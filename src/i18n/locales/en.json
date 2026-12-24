@@ -405,7 +405,11 @@
     "skipIntro_off": "Off",
     "skipIntroHint": "Uses the chapters in the file. If there are none, it finds the theme tune by comparing the sound with other episodes of the season; the first time takes a few seconds.",
     "nav_opensubtitles": "Subtitles & platforms",
-    "nav_backup": "Backup"
+    "nav_backup": "Backup",
+    "removeTitle": "Remove this folder from the library?",
+    "removeMessage_one": "{{path}}\n\nIts {{count}} file will leave the catalogue. The video stays on the disk, and what you've watched, your ratings and your Pending list are kept. What is lost: where you left off, matches fixed by hand and each file's own player settings.",
+    "removeMessage_other": "{{path}}\n\nIts {{count}} files will leave the catalogue. The videos stay on the disk, and what you've watched, your ratings and your Pending list are kept. What is lost: where you left off, matches fixed by hand and each file's own player settings.",
+    "removeConfirm": "Remove folder"
   },
   "welcome": {
     "title": "Welcome to Media Hub",
@@ -495,7 +499,14 @@
     "playlist_not_found": "Playlist not found (is it private?).",
     "bad_channel": "That link isn't a YouTube channel.",
     "channel_not_found": "Channel not found.",
-    "channel_no_playlists": "That channel has no public playlists."
+    "channel_no_playlists": "That channel has no public playlists.",
+    "network": "No answer from the server. Check your internet connection.",
+    "folder_known": "That folder is already in the library (or inside one that is).",
+    "transfers_running": "Files are being copied: wait until they finish or cancel them.",
+    "download_incomplete": "The download was cut short. Try again.",
+    "backup_dir_unavailable": "The backup folder can't be used. Is the drive connected?",
+    "backup_corrupt": "That copy is damaged or isn't from Media Hub.",
+    "backup_newer": "That copy is from a newer version of Media Hub. Update the app first."
   },
   "conflict": {
     "title": "That name already exists",
@@ -657,13 +668,19 @@
     "hint": "TMDb recommendations. Click one you don't have to add it to Pending."
   },
   "backup": {
-    "hint": "A daily copy of your database (watches, ratings, lists and settings). The last 14 are kept. Click the folder to change it.",
+    "hint": "A daily copy of your database (watches, ratings, lists and settings). The last 14 are kept. Click the folder to change it. If its drive isn't connected, the copy is saved in the app's data folder.",
     "change": "Change folder",
     "last": "Last backup: {{date}}",
     "never": "No backups yet.",
     "now": "Back up now",
     "auto": "Back up automatically once a day",
-    "done": "Backup saved to {{path}}"
+    "done": "Backup saved to {{path}}",
+    "goBack": "Go back to a copy…",
+    "goBackHint": "Your library goes back to how it was that day. Your video files aren't touched.",
+    "restore": "Restore",
+    "restoreTitle": "Go back to this copy?",
+    "restoreMessage": "Your library, history, ratings and settings go back to how they were on {{date}}; anything after that is replaced. How it is now is saved first and appears in this list, so you can undo it.",
+    "beforeRestore": "saved before restoring"
   },
   "podcasts": {
     "title": "Podcasts",
@@ -732,5 +749,11 @@
     "newCount_other": "{{count}} new",
     "noLists": "No playlist matches.",
     "backTo": "Back to {{name}}"
+  },
+  "quit": {
+    "title": "Files are still being copied",
+    "message": "If you quit now, the copies that haven't finished are cancelled. The original files stay where they are.",
+    "leave": "Quit anyway",
+    "stay": "Keep copying"
   }
 }

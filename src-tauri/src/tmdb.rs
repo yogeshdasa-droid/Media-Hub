@@ -31,6 +31,7 @@ pub struct Candidate {
     pub overview: String,
 }
 
+#[derive(Default)]
 pub struct Details {
     /// `movie` | `series`
     pub kind: &'static str,
@@ -61,6 +62,7 @@ pub struct Details {
 }
 
 /// Lo propio de una serie: estado, temporadas y sus episodios.
+#[derive(Default)]
 pub struct TvInfo {
     pub status: Option<String>,
     pub season_count: Option<i64>,
@@ -69,6 +71,8 @@ pub struct TvInfo {
     pub seasons: Vec<i64>,
     /// Se rellenan con `Tmdb::season` antes de guardar la ficha.
     pub episodes: Vec<EpisodeInfo>,
+    /// Temporadas que no se han podido descargar: sus episodios se dejan como estaban.
+    pub failed: Vec<i64>,
 }
 
 #[derive(serde::Serialize, Clone, Debug)]
@@ -131,6 +135,11 @@ fn year_of(date: Option<&str>) -> Option<i32> {
     date.and_then(|d| d.get(..4)).and_then(|y| y.parse().ok())
 }
 
+/// ¿Ha contestado TMDb que eso no existe?
+pub fn not_found(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()) == Some(reqwest::StatusCode::NOT_FOUND)
+}
+
 impl Tmdb {
     pub fn new(http: reqwest::Client, key: &str) -> Self {
         Tmdb { http, key: key.trim().to_string(), limit: Arc::new(Semaphore::new(6)) }
@@ -159,11 +168,15 @@ impl Tmdb {
                 Ok(resp) if resp.status().is_server_error() && attempt < 4 => {
                     tokio::time::sleep(Duration::from_millis(500 * attempt)).await;
                 }
-                Ok(resp) => return Ok(resp.error_for_status()?.json().await?),
+                // Sin la dirección en los errores: lleva la clave, y van a parar al registro.
+                Ok(resp) => {
+                    let value = async { resp.error_for_status()?.json().await }.await;
+                    return value.map_err(|e: reqwest::Error| e.without_url().into());
+                }
                 Err(e) if (e.is_timeout() || e.is_connect()) && attempt < 4 => {
                     tokio::time::sleep(Duration::from_millis(800 * attempt)).await;
                 }
-                Err(e) => return Err(e.into()),
+                Err(e) => return Err(e.without_url().into()),
             }
         }
     }
@@ -231,16 +244,16 @@ impl Tmdb {
         let mut tagline = str_of(&v, "tagline");
         let mut title = str_of(&v, "title");
         let mut trailer_key = pick_trailer(&v["videos"]["results"], lang);
-        if lang != "en" && (overview.is_none() || title.is_none() || trailer_key.is_none()) {
-            if let Ok(en) = self
+        if lang != "en"
+            && (overview.is_none() || title.is_none() || trailer_key.is_none())
+            && let Ok(en) = self
                 .get(&format!("/movie/{id}"), &[("language", "en-US"), ("append_to_response", "videos")])
                 .await
-            {
-                overview = overview.or_else(|| str_of(&en, "overview"));
-                tagline = tagline.or_else(|| str_of(&en, "tagline"));
-                title = title.or_else(|| str_of(&en, "title"));
-                trailer_key = trailer_key.or_else(|| pick_trailer(&en["videos"]["results"], "en"));
-            }
+        {
+            overview = overview.or_else(|| str_of(&en, "overview"));
+            tagline = tagline.or_else(|| str_of(&en, "tagline"));
+            title = title.or_else(|| str_of(&en, "title"));
+            trailer_key = trailer_key.or_else(|| pick_trailer(&en["videos"]["results"], "en"));
         }
 
         let region = language.split('-').nth(1).unwrap_or("US");
@@ -385,13 +398,14 @@ impl Tmdb {
         let mut tagline = str_of(&v, "tagline");
         let mut title = str_of(&v, "name");
         let mut trailer_key = pick_trailer(&v["videos"]["results"], lang);
-        if lang != "en" && (overview.is_none() || title.is_none() || trailer_key.is_none()) {
-            if let Ok(en) = self.get(&format!("/tv/{id}"), &[("language", "en-US"), ("append_to_response", "videos")]).await {
-                overview = overview.or_else(|| str_of(&en, "overview"));
-                tagline = tagline.or_else(|| str_of(&en, "tagline"));
-                title = title.or_else(|| str_of(&en, "name"));
-                trailer_key = trailer_key.or_else(|| pick_trailer(&en["videos"]["results"], "en"));
-            }
+        if lang != "en"
+            && (overview.is_none() || title.is_none() || trailer_key.is_none())
+            && let Ok(en) = self.get(&format!("/tv/{id}"), &[("language", "en-US"), ("append_to_response", "videos")]).await
+        {
+            overview = overview.or_else(|| str_of(&en, "overview"));
+            tagline = tagline.or_else(|| str_of(&en, "tagline"));
+            title = title.or_else(|| str_of(&en, "name"));
+            trailer_key = trailer_key.or_else(|| pick_trailer(&en["videos"]["results"], "en"));
         }
 
         let region = language.split('-').nth(1).unwrap_or("US");
@@ -473,6 +487,7 @@ impl Tmdb {
                 episode_total: v["number_of_episodes"].as_i64(),
                 seasons,
                 episodes: Vec::new(),
+                failed: Vec::new(),
             }),
         })
     }
@@ -484,19 +499,20 @@ impl Tmdb {
         let mut episodes: Vec<EpisodeInfo> =
             v["episodes"].as_array().map(|a| a.iter().map(|e| episode_info(e, season)).collect()).unwrap_or_default();
         let generic = |t: &Option<String>| t.as_deref().is_none_or(|t| GENERIC_EPISODE.is_match(t));
-        if !language.starts_with("en") && episodes.iter().any(|e| generic(&e.title) || e.overview.is_none()) {
-            if let Ok(en) = self.get(&format!("/tv/{id}/season/{season}"), &[("language", "en-US")]).await {
-                let en_eps = en["episodes"].as_array().cloned().unwrap_or_default();
-                for e in &mut episodes {
-                    let Some(other) = en_eps.iter().find(|x| x["episode_number"].as_i64() == Some(e.episode)) else { continue };
-                    if generic(&e.title) {
-                        if let Some(t) = str_of(other, "name").filter(|t| !GENERIC_EPISODE.is_match(t)) {
-                            e.title = Some(t);
-                        }
-                    }
-                    if e.overview.is_none() {
-                        e.overview = str_of(other, "overview");
-                    }
+        if !language.starts_with("en")
+            && episodes.iter().any(|e| generic(&e.title) || e.overview.is_none())
+            && let Ok(en) = self.get(&format!("/tv/{id}/season/{season}"), &[("language", "en-US")]).await
+        {
+            let en_eps = en["episodes"].as_array().cloned().unwrap_or_default();
+            for e in &mut episodes {
+                let Some(other) = en_eps.iter().find(|x| x["episode_number"].as_i64() == Some(e.episode)) else { continue };
+                if generic(&e.title)
+                    && let Some(t) = str_of(other, "name").filter(|t| !GENERIC_EPISODE.is_match(t))
+                {
+                    e.title = Some(t);
+                }
+                if e.overview.is_none() {
+                    e.overview = str_of(other, "overview");
                 }
             }
         }

@@ -131,7 +131,10 @@ export function SeriesEpisodes({ item, episodes, onError }: { item: Item; episod
             onChange={(e) => setPlaylistUrl(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && playlistUrl.trim()) void link();
-              if (e.key === "Escape") setLinking(false);
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setLinking(false);
+              }
             }}
             placeholder="https://www.youtube.com/playlist?list=…"
             spellCheck={false}

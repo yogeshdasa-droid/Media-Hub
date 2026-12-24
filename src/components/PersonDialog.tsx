@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { movieMenu, openMenu } from "../actions";
 import { api, cachedTmdbImage, type Item, type PersonCredit, type PersonPage } from "../api";
+import { useModal } from "../modal";
 import { useStore } from "../store";
 import { hueOf } from "../util";
 import { PosterImage } from "./PosterCard";
@@ -74,15 +75,7 @@ export function PersonDialog({ personId }: { personId: number }) {
     };
   }, [personId]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopImmediatePropagation();
-      close();
-    };
-    window.addEventListener("keydown", onKey, { capture: true });
-    return () => window.removeEventListener("keydown", onKey, { capture: true });
-  }, []);
+  const box = useModal(close);
 
   // Por papel; dentro de cada uno, de la más reciente a la más antigua (las sin fecha, al final).
   const groups = useMemo(() => {
@@ -160,6 +153,7 @@ export function PersonDialog({ personId }: { personId: number }) {
   return (
     <motion.div className="modal-backdrop" onClick={close} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <motion.div
+        ref={box}
         className="modal person-dialog"
         role="dialog"
         aria-modal="true"

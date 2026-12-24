@@ -1,3 +1,4 @@
+mod backup;
 mod db;
 mod extras;
 mod frames;
@@ -7,7 +8,9 @@ mod klog;
 mod kmovies_import;
 mod letterboxd;
 mod library;
+mod log;
 mod mpv;
+mod net;
 mod parse;
 mod playback;
 mod podcasts;
@@ -24,6 +27,7 @@ mod updater;
 mod youtube;
 mod watch;
 
+use anyhow::Context;
 use regex::Regex;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -31,6 +35,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 pub struct AppState {
@@ -114,21 +119,17 @@ fn list_libraries(state: State<AppState>) -> CmdResult<Vec<db::Library>> {
     db::libraries(&state.db()).map_err(err)
 }
 
-#[tauri::command]
+// `(async)` en todo lo que toca el disco o puede esperar a la base de datos: un comando normal corre en el hilo de la
+// ventana y la deja congelada mientras dura.
+#[tauri::command(async)]
 fn add_library(app: AppHandle, state: State<AppState>, path: String, kind: Option<String>) -> CmdResult<()> {
     let kind = if kind.as_deref() == Some("series") { "series" } else { "movies" };
-    state
-        .db()
-        .execute(
-            "INSERT OR IGNORE INTO libraries (path, kind) VALUES (?1, ?2)",
-            [path.trim_end_matches(['\\', '/']), kind],
-        )
-        .map_err(err)?;
+    library::add_folder(&state.db(), &path, kind).map_err(err)?;
     watch::refresh(&app);
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remove_library(app: AppHandle, state: State<AppState>, id: i64) -> CmdResult<()> {
     {
         let conn = state.db();
@@ -161,8 +162,10 @@ fn list_items(state: State<AppState>) -> CmdResult<Vec<db::ItemSummary>> {
 async fn get_item(app: AppHandle, id: i64) -> CmdResult<db::ItemDetail> {
     let mut detail = db::item_detail(&app.state::<AppState>().db(), id).map_err(err)?;
     // Los subtítulos externos se miran en el disco al abrir la ficha (sin bloquear la base de datos).
+    let mut subs = transfers::SubtitleFinder::default();
     for file in &mut detail.files {
-        file.subs = transfers::subtitles(Path::new(&file.path))
+        file.subs = subs
+            .find(Path::new(&file.path))
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
@@ -258,15 +261,17 @@ async fn link_playlist(app: AppHandle, state: State<'_, AppState>, id: i64, seas
         rows.collect::<Result<_, _>>().map_err(err)?
     };
     let matched = youtube::match_videos(&videos, &episodes);
-    conn.execute("DELETE FROM episode_links WHERE item_id = ?1 AND season = ?2", rusqlite::params![id, season])
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    tx.execute("DELETE FROM episode_links WHERE item_id = ?1 AND season = ?2", rusqlite::params![id, season])
         .map_err(err)?;
     for (ep, v) in &matched {
-        conn.execute(
+        tx.execute(
             "INSERT OR REPLACE INTO episode_links (item_id, season, episode, youtube, title) VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params![id, season, ep, v.id, v.title],
         )
         .map_err(err)?;
     }
+    tx.commit().map_err(err)?;
     let _ = app.emit("library-changed", ());
     Ok(matched.len())
 }
@@ -304,17 +309,20 @@ async fn search_subtitles(state: State<'_, AppState>, file_id: i64, languages: S
 
 /// Descarga un subtítulo junto al vídeo y apunta la fecha (para el recordatorio de los 50 días).
 #[tauri::command]
-async fn download_subtitle(state: State<'_, AppState>, file_id: i64, sub_file_id: i64, language: String) -> CmdResult<String> {
+async fn download_subtitle(app: AppHandle, state: State<'_, AppState>, file_id: i64, sub_file_id: i64, language: String) -> CmdResult<String> {
     let key = subs_key(&state)?;
     let video = file_path(&state, file_id)?;
     let path = subtitles::download(&state.http, &key, sub_file_id, &video, &language).await.map_err(err)?;
-    state
-        .db()
-        .execute(
+    {
+        let conn = state.db();
+        conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('subtitlesLastDownload', date('now', 'localtime'))",
             [],
         )
         .map_err(err)?;
+        conn.execute("UPDATE files SET has_subs = 1 WHERE id = ?1", [file_id]).map_err(err)?;
+    }
+    let _ = app.emit("library-changed", ());
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -361,27 +369,31 @@ fn calendar(state: State<AppState>) -> CmdResult<Vec<extras::CalendarEntry>> {
     extras::calendar(&state.db()).map_err(err)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct BackupInfo {
-    dir: String,
-    last: Option<String>,
-}
-
-#[tauri::command]
-fn backup_info(state: State<AppState>) -> CmdResult<BackupInfo> {
-    let conn = state.db();
-    Ok(BackupInfo {
-        dir: extras::backup_dir(&conn).to_string_lossy().into_owned(),
-        last: db::setting(&conn, "lastBackup").map_err(err)?,
-    })
+#[tauri::command(async)]
+fn backup_info(state: State<AppState>) -> CmdResult<backup::Info> {
+    backup::info(&state).map_err(err)
 }
 
 #[tauri::command(async)]
 fn backup_now(state: State<AppState>) -> CmdResult<String> {
-    let conn = state.db();
-    let dir = extras::backup_dir(&conn);
-    extras::backup(&conn, &dir).map(|p| p.to_string_lossy().into_owned()).map_err(err)
+    backup::now(&state).map(|p| p.to_string_lossy().into_owned()).map_err(err)
+}
+
+/// Vuelve a una copia de seguridad (la interfaz se recarga después). No mientras haya algo escribiendo en la
+/// base de datos: lo que guardara luego sería de la biblioteca de antes.
+#[tauri::command(async)]
+fn restore_backup(app: AppHandle, state: State<AppState>, path: String) -> CmdResult<()> {
+    if !playback::list(&app).is_empty() {
+        return Err("is_playing".into());
+    }
+    if transfers::active(&app) || state.scanning.swap(true, Ordering::SeqCst) {
+        return Err("busy".into());
+    }
+    let result = backup::restore(&state, &path);
+    state.scanning.store(false, Ordering::SeqCst);
+    result.map_err(err)?;
+    watch::refresh(&app);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -600,7 +612,7 @@ fn set_history_rating(app: AppHandle, state: State<AppState>, id: i64, rating: O
 }
 
 /// Escribe el CSV de importación de Letterboxd. Con `only_new`, solo lo que no se haya exportado ya.
-#[tauri::command]
+#[tauri::command(async)]
 fn letterboxd_export(state: State<AppState>, path: String, only_new: bool) -> CmdResult<letterboxd::ExportResult> {
     letterboxd::export(&state.db(), Path::new(&path), only_new).map_err(err)
 }
@@ -692,7 +704,7 @@ async fn refresh_item(app: AppHandle, id: i64) -> CmdResult<()> {
     library::refresh(&app, id).await.map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn detect_players() -> Vec<players::Player> {
     players::detect()
 }
@@ -711,7 +723,7 @@ fn now_playing(app: AppHandle) -> Vec<playback::NowPlaying> {
 }
 
 /// ¿Se puede usar el reproductor integrado (está libmpv)?
-#[tauri::command]
+#[tauri::command(async)]
 fn internal_player_available() -> bool {
     mpv::available()
 }
@@ -828,7 +840,7 @@ fn file_path(state: &AppState, file_id: i64) -> CmdResult<PathBuf> {
 }
 
 /// Copia (o mueve, según el ajuste) vídeos a una carpeta de la biblioteca, como el "Import" del 4.0.
-#[tauri::command]
+#[tauri::command(async)]
 fn import_files(
     app: AppHandle,
     state: State<AppState>,
@@ -858,7 +870,7 @@ fn import_files(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn transfer_file(
     app: AppHandle,
     state: State<AppState>,
@@ -896,7 +908,7 @@ fn ensure_not_playing(app: &AppHandle, item_id: i64) -> CmdResult<()> {
 }
 
 /// Manda el archivo (y sus subtítulos) a la papelera y lo quita de la biblioteca.
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_file(app: AppHandle, state: State<AppState>, file_id: i64) -> CmdResult<()> {
     let item: Option<i64> =
         state.db().query_row("SELECT item_id FROM files WHERE id = ?1", [file_id], |r| r.get(0)).map_err(err)?;
@@ -916,7 +928,7 @@ fn delete_file(app: AppHandle, state: State<AppState>, file_id: i64) -> CmdResul
 
 /// Manda a la papelera todos los archivos de la película con sus subtítulos externos. La ficha
 /// sigue si está en Vistas o en Pendientes.
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_item_files(app: AppHandle, state: State<AppState>, id: i64) -> CmdResult<()> {
     ensure_not_playing(&app, id)?;
     let files: Vec<(i64, String)> = {
@@ -939,7 +951,7 @@ fn delete_item_files(app: AppHandle, state: State<AppState>, id: i64) -> CmdResu
 }
 
 /// Idiomas extra que el usuario deja en `<datos>/locales/*.json` (sin recompilar la app).
-#[tauri::command]
+#[tauri::command(async)]
 fn user_locales(state: State<AppState>) -> HashMap<String, serde_json::Value> {
     let mut out = HashMap::new();
     let Ok(entries) = std::fs::read_dir(state.data_dir.join("locales")) else { return out };
@@ -1009,10 +1021,17 @@ async fn check_update(app: AppHandle, state: State<'_, AppState>) -> CmdResult<O
 /// Descarga e instala la actualización y reinicia Media Hub (se cierran las películas abiertas,
 /// que guardan por dónde ibas).
 #[tauri::command]
-async fn install_update(app: AppHandle, state: State<'_, AppState>, update: updater::Update) -> CmdResult<()> {
+async fn install_update(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
     if !playback::list(&app).is_empty() {
         return Err("is_playing".into());
     }
+    // Reiniciar cortaría la copia a medias.
+    if transfers::active(&app) {
+        return Err("transfers_running".into());
+    }
+    // Se vuelve a preguntar a GitHub: de ahí, y no de la interfaz, salen la dirección y la huella del programa.
+    let current = app.package_info().version.to_string();
+    let Some(update) = updater::check(&state.http, &current).await.map_err(err)? else { return Ok(()) };
     if let Err(e) = updater::install(&app, &state.http, &update).await {
         library::emit(&app, "done", 0, 0, None);
         return Err(err(e));
@@ -1035,7 +1054,7 @@ fn import_kmovies_library(conn: &Connection, cache_dir: &Path) {
 }
 
 /// ¿Se puede importar la biblioteca de K-Movies? (está instalado y aún no hay películas aquí)
-#[tauri::command]
+#[tauri::command(async)]
 fn kmovies_importable(state: State<AppState>) -> bool {
     let movies: i64 = state
         .db()
@@ -1046,7 +1065,7 @@ fn kmovies_importable(state: State<AppState>) -> bool {
 
 /// Trae la biblioteca de K-Movies (sin tocarla) y reescanea: así se comprueban los archivos y se
 /// bajan las imágenes que falten.
-#[tauri::command]
+#[tauri::command(async)]
 fn import_kmovies(app: AppHandle, state: State<AppState>) -> CmdResult<kmovies_import::ImportResult> {
     if state.scanning.load(Ordering::SeqCst) {
         return Err("busy".into());
@@ -1070,11 +1089,89 @@ async fn klog_sync(app: AppHandle) -> CmdResult<klog::SyncResult> {
     klog::sync(&app).await.map_err(err)
 }
 
+/// Salir aunque haya copias en marcha (ya se ha preguntado): se cancelan y se borra lo que estuviera a medias.
+#[tauri::command]
+async fn quit_app(app: AppHandle) {
+    transfers::cancel_all(&app).await;
+    tray::quit_now(&app);
+}
+
+/// Abre los datos y deja la app lista. Lo que falle aquí impide arrancar.
+fn setup(app: &mut tauri::App, old_data_dir: Option<PathBuf>) -> anyhow::Result<()> {
+    // KMOVIES_DATA_DIR permite usar otra carpeta de datos (pruebas sin tocar la biblioteca real).
+    let data_dir = match std::env::var_os("KMOVIES_DATA_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => match old_data_dir {
+            Some(old) => old,
+            None => app.path().app_local_data_dir()?,
+        },
+    };
+    log::start(&data_dir);
+    let lib_dir = data_dir.join("lib");
+    let cache_dir = data_dir.join("cache");
+    for dir in ["posters", "backdrops"] {
+        std::fs::create_dir_all(cache_dir.join(dir))?;
+    }
+    app.asset_protocol_scope().allow_directory(&cache_dir, true)?;
+    let file = data_dir.join("serieshub.db");
+    let conn = db::open(&file).with_context(|| file.display().to_string())?;
+    import_kmovies_settings(&conn);
+    import_kmovies_library(&conn, &cache_dir);
+    let http = reqwest::Client::builder()
+        .user_agent(concat!("MediaHub/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    app.manage(AppState {
+        db: Mutex::new(conn),
+        data_dir,
+        cache_dir,
+        http,
+        scanning: AtomicBool::new(false),
+        transfers: transfers::Transfers::default(),
+        sessions: playback::Sessions::default(),
+        player: player::Players::default(),
+        desktop: tray::Desktop::default(),
+        watch: watch::Watch::default(),
+    });
+    // Archivos nuevos o borrados en las carpetas de la biblioteca: se reescanea solo.
+    watch::start(app.handle());
+    // Copia de seguridad diaria de la base de datos, sin estorbar al arrancar. Se mira cada hora: con la app en el
+    // icono de la barra de tareas pueden pasar días sin que se vuelva a abrir.
+    if std::env::var_os("KMOVIES_DATA_DIR").is_none() {
+        let handle = app.handle().clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(20));
+            loop {
+                if let Err(e) = backup::auto(&handle.state::<AppState>()) {
+                    eprintln!("[backup] {e:#}");
+                }
+                std::thread::sleep(Duration::from_secs(3600));
+            }
+        });
+    }
+    // libmpv va dentro del ejecutable: se descomprime ya, en segundo plano, si hace falta.
+    mpv::prepare(lib_dir);
+    // Cerrar o minimizar al icono, recordar el tamaño y la posición, y cerrar las películas
+    // al salir (guardan por dónde ibas).
+    tray::restore_geometry(app.handle());
+    tray::refresh_autostart();
+    if let Some(main) = app.get_webview_window("main") {
+        let (handle, window) = (app.handle().clone(), main.clone());
+        main.on_window_event(move |e| tray::on_main_event(&handle, &window, e));
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let old_data_dir = move_old_data_dir();
-    updater::cleanup();
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // Abrirla otra vez enseña la que ya está abierta: dos a la vez escanearían y guardarían sobre los mismos datos.
+    // En desarrollo y con otra carpeta de datos no, para poder tener la de verdad abierta. Tiene que ser el primer plugin.
+    if !cfg!(debug_assertions) && std::env::var_os("KMOVIES_DATA_DIR").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show_main(app)));
+    }
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("kimg", |ctx, request, responder| {
@@ -1082,61 +1179,15 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { responder.respond(images::handle(app, request).await) });
         })
         .setup(move |app| {
-            // KMOVIES_DATA_DIR permite usar otra carpeta de datos (pruebas sin tocar la biblioteca real).
-            let data_dir = match std::env::var_os("KMOVIES_DATA_DIR") {
-                Some(dir) => PathBuf::from(dir),
-                None => match old_data_dir {
-                    Some(old) => old,
-                    None => app.path().app_local_data_dir()?,
-                },
-            };
-            let lib_dir = data_dir.join("lib");
-            let cache_dir = data_dir.join("cache");
-            for dir in ["posters", "backdrops"] {
-                std::fs::create_dir_all(cache_dir.join(dir))?;
-            }
-            app.asset_protocol_scope().allow_directory(&cache_dir, true)?;
-            let conn = db::open(&data_dir.join("serieshub.db"))?;
-            import_kmovies_settings(&conn);
-            import_kmovies_library(&conn, &cache_dir);
-            let http = reqwest::Client::builder()
-                .user_agent(concat!("MediaHub/", env!("CARGO_PKG_VERSION")))
-                .timeout(std::time::Duration::from_secs(30))
-                .build()?;
-            app.manage(AppState {
-                db: Mutex::new(conn),
-                data_dir,
-                cache_dir,
-                http,
-                scanning: AtomicBool::new(false),
-                transfers: transfers::Transfers::default(),
-                sessions: playback::Sessions::default(),
-                player: player::Players::default(),
-                desktop: tray::Desktop::default(),
-                watch: watch::Watch::default(),
-            });
-            // Archivos nuevos o borrados en las carpetas de la biblioteca: se reescanea solo.
-            watch::start(app.handle());
-            // Copia de seguridad diaria de la base de datos (G:\Series Hub Backup), sin estorbar al arrancar.
-            if std::env::var_os("KMOVIES_DATA_DIR").is_none() {
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(20));
-                    let state = handle.state::<AppState>();
-                    if let Err(e) = extras::auto_backup(&state.db()) {
-                        eprintln!("[backup] {e:#}");
-                    }
-                });
-            }
-            // libmpv va dentro del ejecutable: se descomprime ya, en segundo plano, si hace falta.
-            mpv::prepare(lib_dir);
-            // Cerrar o minimizar al icono, recordar el tamaño y la posición, y cerrar las películas
-            // al salir (guardan por dónde ibas).
-            tray::restore_geometry(app.handle());
-            tray::refresh_autostart();
-            if let Some(main) = app.get_webview_window("main") {
-                let (handle, window) = (app.handle().clone(), main.clone());
-                main.on_window_event(move |e| tray::on_main_event(&handle, &window, e));
+            // Después de saber que esta es la única abierta: otra podría estar actualizándose ahora mismo.
+            updater::cleanup();
+            if let Err(e) = setup(app, old_data_dir) {
+                log::fatal(&format!(
+                    "Media Hub no puede abrir sus datos.\nMedia Hub can't open its data.\n\n{e:#}\n\n\
+                     Las copias de seguridad están en la carpeta «backups», junto a los datos, y en la que elegiste en Ajustes.\n\
+                     Backups are in the “backups” folder, next to the data, and in the one you chose in Settings."
+                ));
+                std::process::exit(1);
             }
             Ok(())
         })
@@ -1175,6 +1226,7 @@ pub fn run() {
             calendar,
             backup_info,
             backup_now,
+            restore_backup,
             search_subtitles,
             download_subtitle,
             list_history,
@@ -1230,6 +1282,7 @@ pub fn run() {
             import_kmovies,
             check_update,
             install_update,
+            quit_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

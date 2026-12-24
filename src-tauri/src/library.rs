@@ -4,12 +4,12 @@
 use crate::tmdb::{self, Candidate, Details, Tmdb};
 use crate::parse;
 use crate::{AppState, db, frames, imdb, scanner};
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use futures::StreamExt;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -116,17 +116,12 @@ pub async fn scan(app: AppHandle) -> Result<()> {
     // 1. Recorrer carpetas y sincronizar la tabla de archivos.
     for (i, lib) in libraries.iter().enumerate() {
         emit(&app, "scanning", i, libraries.len(), Some(lib.path.clone()));
-        let root = PathBuf::from(&lib.path);
-        // Disco de red desconectado: se conserva lo que hay en vez de darlo todo por borrado.
-        if !root.is_dir() {
-            continue;
+        let known = known_paths(&state.db())?;
+        let (scanned, inner) = (lib.clone(), nested(lib, &libraries));
+        let found = tauri::async_runtime::spawn_blocking(move || read_folder(&scanned, inner, &known)).await?;
+        if let Some(found) = found {
+            sync_files(&state.db(), lib, &found)?;
         }
-        let walk = {
-            let root = root.clone();
-            let series = lib.kind == "series";
-            tauri::async_runtime::spawn_blocking(move || scanner::walk(&root, series)).await?
-        };
-        sync_files(&state.db(), lib, &root, &walk)?;
     }
     notifier.notify(true);
 
@@ -256,13 +251,14 @@ fn items_to_refresh(conn: &Connection, not_in: Option<&str>) -> Result<Vec<(i64,
     Ok(stmt.query_map([not_in], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Series que no han terminado y cuya ficha tiene más de 3 días.
+/// Series que no han terminado y cuya ficha tiene más de 3 días, y las que se quedaron a medias (sin fecha: alguna
+/// temporada no se pudo descargar).
 fn ongoing_series(conn: &Connection) -> Result<Vec<(i64, i64, String, String)>> {
     let mut stmt = conn.prepare(
         "SELECT id, tmdb_id, title, kind FROM items
          WHERE kind = 'series' AND tmdb_id IS NOT NULL
-           AND COALESCE(status, '') NOT IN ('Ended', 'Canceled')
-           AND (updated_at IS NULL OR updated_at < datetime('now', '-3 days'))",
+           AND (updated_at IS NULL
+                OR (COALESCE(status, '') NOT IN ('Ended', 'Canceled') AND updated_at < datetime('now', '-3 days')))",
     )?;
     Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?)
 }
@@ -298,7 +294,7 @@ pub fn new_episode_notices(app: &AppHandle) -> Result<()> {
         rows
     };
     // Un aviso por serie (con el primero de los nuevos).
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     for (item, title, season, episode, recent) in fresh {
         if recent && seen.insert(item) {
             notice(app, "newEpisode", format!("{title} · S{season:02}E{episode:02}"), Some(item), None);
@@ -317,7 +313,7 @@ async fn refresh_items(app: &AppHandle, client: &Tmdb, language: &str, items: Ve
             let (app, client, language, done, notifier) =
                 (app.clone(), client.clone(), language.to_string(), done.clone(), notifier.clone());
             async move {
-                if let Err(e) = store_details(&app, &client, &kind, tmdb_id, &language, None, Some(id)).await {
+                if let Err(e) = store_details(&app, &client, &kind, tmdb_id, &language, None, Some(id), no_link).await {
                     eprintln!("[refresh] {title}: {e:#}");
                 }
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -330,14 +326,113 @@ async fn refresh_items(app: &AppHandle, client: &Tmdb, language: &str, items: Ve
         .await;
 }
 
-fn sync_files(conn: &Connection, lib: &db::Library, root: &Path, walk: &scanner::Walk) -> Result<()> {
-    let mut known: HashMap<String, (i64, i64, i64)> = HashMap::new();
+/// Añade una carpeta a la biblioteca. Puede estar dentro de otra (p. ej. la de series dentro de la de vídeos), pero no
+/// si las dos son de lo mismo: ya se está mirando.
+pub fn add_folder(conn: &Connection, path: &str, kind: &str) -> Result<()> {
+    let mut path = path.trim_end_matches(['\\', '/']).to_string();
+    // "D:" a secas es la carpeta actual de esa unidad, no su raíz.
+    if path.ends_with(':') {
+        path.push('\\');
+    }
+    let known = db::libraries(conn)?.into_iter().any(|l| {
+        scanner::is_inside(&path, &l.path) && (l.kind == kind || scanner::is_inside(&l.path, &path))
+    });
+    if known {
+        bail!("folder_known");
+    }
+    conn.execute("INSERT INTO libraries (path, kind) VALUES (?1, ?2)", [path.as_str(), kind])?;
+    Ok(())
+}
+
+/// Las demás carpetas de la biblioteca que están dentro de esta. Cada archivo es de la carpeta más concreta.
+fn nested(lib: &db::Library, all: &[db::Library]) -> Vec<String> {
+    all.iter()
+        .filter(|l| l.id != lib.id && scanner::is_inside(&l.path, &lib.path) && !scanner::is_inside(&lib.path, &l.path))
+        .map(|l| l.path.clone())
+        .collect()
+}
+
+/// Rutas de todos los archivos conocidos, en minúsculas.
+fn known_paths(conn: &Connection) -> Result<HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT path FROM files")?;
+    let paths = stmt.query_map([], |r| Ok(r.get::<_, String>(0)?.to_lowercase()))?;
+    Ok(paths.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Lo que hay en el disco de una carpeta de la biblioteca.
+struct Found {
+    walk: scanner::Walk,
+    /// Pistas (nombre, `.nfo`, `.txt`) de los vídeos que no se conocían, por ruta en minúsculas.
+    hints: HashMap<String, scanner::Hints>,
+    nested: Vec<String>,
+}
+
+/// Recorre una carpeta y lee las pistas de los vídeos nuevos. Aparte de la base de datos: en una unidad de red
+/// tarda, y mientras tanto el resto de la app tiene que poder usarla. `None` si la carpeta no está disponible
+/// (disco desconectado): se conserva lo que hay en vez de darlo todo por borrado.
+fn read_folder(lib: &db::Library, nested: Vec<String>, known: &HashSet<String>) -> Option<Found> {
+    let root = Path::new(&lib.path);
+    if !root.is_dir() {
+        return None;
+    }
+    let mut walk = scanner::walk(root, lib.kind == "series", &nested);
+    if walk.unsure {
+        let seen: HashSet<String> = walk.videos.iter().map(|v| v.path.to_string_lossy().to_lowercase()).collect();
+        for path in known.iter().filter(|p| !seen.contains(*p) && scanner::is_inside(p, &lib.path)) {
+            let gone = std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+            if !gone {
+                walk.failed.push(path.clone());
+            }
+        }
+    }
+    let hints = walk
+        .videos
+        .iter()
+        .map(|v| (v.path.to_string_lossy().to_lowercase(), v))
+        // En series no se usan: se identifica la serie entera por su carpeta.
+        .filter(|(key, _)| lib.kind != "series" && !known.contains(key))
+        .map(|(key, v)| (key, scanner::hints(&v.path, root, &walk)))
+        .collect();
+    // Otra vez: el disco se ha podido desconectar mientras se recorría.
+    root.is_dir().then_some(Found { walk, hints, nested })
+}
+
+/// Un archivo de los que ya están en la base de datos.
+struct Known {
+    id: i64,
+    size: i64,
+    mtime: i64,
+    has_subs: bool,
+    library: Option<i64>,
+    /// Tipo de su carpeta de la biblioteca (`movies` | `series`).
+    kind: Option<String>,
+}
+
+fn sync_files(conn: &Connection, lib: &db::Library, found: &Found) -> Result<()> {
+    let (root, walk) = (Path::new(&lib.path), &found.walk);
+    let mut known: HashMap<String, Known> = HashMap::new();
     {
-        let mut stmt = conn.prepare("SELECT id, path, size, mtime FROM files WHERE library_id = ?1")?;
-        let rows = stmt.query_map([lib.id], |r| Ok((r.get::<_, String>(1)?, (r.get(0)?, r.get(2)?, r.get(3)?))))?;
+        // Los de todas las carpetas: con una dentro de otra, el archivo puede estar apuntado en la de fuera.
+        let mut stmt = conn.prepare(
+            "SELECT f.path, f.id, f.size, f.mtime, f.has_subs, f.library_id, l.kind
+             FROM files f LEFT JOIN libraries l ON l.id = f.library_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?.to_lowercase(),
+                Known {
+                    id: r.get(1)?,
+                    size: r.get(2)?,
+                    mtime: r.get(3)?,
+                    has_subs: r.get(4)?,
+                    library: r.get(5)?,
+                    kind: r.get(6)?,
+                },
+            ))
+        })?;
         for row in rows {
-            let (path, v) = row?;
-            known.insert(path.to_lowercase(), v);
+            let (path, file) = row?;
+            known.insert(path, file);
         }
     }
     // En el primer escaneo, la fecha de añadido es la de modificación del archivo, como en el
@@ -346,14 +441,21 @@ fn sync_files(conn: &Connection, lib: &db::Library, root: &Path, walk: &scanner:
     let tx = conn.unchecked_transaction()?;
     for video in &walk.videos {
         let path = video.path.to_string_lossy().into_owned();
-        match known.remove(&path.to_lowercase()) {
-            Some((id, size, mtime)) => {
-                if size != video.size as i64 || mtime != video.mtime {
-                    tx.execute("UPDATE files SET size = ?2, mtime = ?3 WHERE id = ?1", params![id, video.size as i64, video.mtime])?;
+        let key = path.to_lowercase();
+        let has_subs = walk.has_subs(&video.path);
+        match known.remove(&key) {
+            Some(f) => {
+                if f.size != video.size as i64 || f.mtime != video.mtime || f.has_subs != has_subs {
+                    tx.execute(
+                        "UPDATE files SET size = ?2, mtime = ?3, has_subs = ?4 WHERE id = ?1",
+                        params![f.id, video.size as i64, video.mtime, has_subs],
+                    )?;
+                }
+                if f.library != Some(lib.id) {
+                    adopt(&tx, lib, &f, video)?;
                 }
             }
             None if lib.kind == "series" => {
-                let h = scanner::hints(&video.path, root, walk);
                 let e = parse::parse_episode_path(&video.path, root);
                 tx.execute(
                     "INSERT INTO files (library_id, path, size, mtime, parsed_title, parsed_year, has_subs, season, episode,
@@ -361,31 +463,68 @@ fn sync_files(conn: &Connection, lib: &db::Library, root: &Path, walk: &scanner:
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                              CASE WHEN ?11 THEN datetime(?4, 'unixepoch') ELSE datetime('now') END)",
                     params![
-                        lib.id, path, video.size as i64, video.mtime, e.title, e.year, h.has_subs, e.season, e.episode,
+                        lib.id, path, video.size as i64, video.mtime, e.title, e.year, has_subs, e.season, e.episode,
                         e.episode_end, first_scan && video.mtime > 0
                     ],
                 )?;
             }
             None => {
-                let h = scanner::hints(&video.path, root, walk);
+                let read;
+                let h = match found.hints.get(&key) {
+                    Some(h) => h,
+                    // Se conocía al empezar a recorrer la carpeta y ya no.
+                    None => {
+                        read = scanner::hints(&video.path, root, walk);
+                        &read
+                    }
+                };
                 tx.execute(
                     "INSERT INTO files (library_id, path, size, mtime, parsed_title, parsed_year, hint_imdb, hint_tmdb, has_subs, added_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
                              CASE WHEN ?10 THEN datetime(?4, 'unixepoch') ELSE datetime('now') END)",
                     params![
                         lib.id, path, video.size as i64, video.mtime, h.parsed.title, h.parsed.year,
-                        h.imdb_id, h.tmdb_id, h.has_subs, first_scan && video.mtime > 0
+                        h.imdb_id, h.tmdb_id, has_subs, first_scan && video.mtime > 0
                     ],
                 )?;
             }
         }
     }
-    // Lo que queda en `known` ya no está en disco.
-    for (id, _, _) in known.values() {
-        tx.execute("DELETE FROM files WHERE id = ?1", [id])?;
+    // Los de esta carpeta que quedan en `known` ya no están en disco, menos los que no se han podido mirar y los que
+    // ahora le tocan a otra carpeta de la biblioteca.
+    for (path, f) in &known {
+        if f.library == Some(lib.id) && !walk.is_unknown(path) && !found.nested.iter().any(|n| scanner::is_inside(path, n)) {
+            tx.execute("DELETE FROM files WHERE id = ?1", [f.id])?;
+        }
     }
     tx.execute("UPDATE libraries SET last_scan = datetime('now') WHERE id = ?1", [lib.id])?;
     tx.commit()?;
+    Ok(())
+}
+
+/// Un archivo que estaba apuntado en otra carpeta de la biblioteca (una dentro de otra) pasa a esta. Si las dos son
+/// de lo mismo conserva su ficha; si no (estaba como película y es un episodio, o al revés), se identifica de nuevo.
+fn adopt(conn: &Connection, lib: &db::Library, file: &Known, video: &scanner::Video) -> Result<()> {
+    conn.execute("UPDATE files SET library_id = ?2 WHERE id = ?1", [file.id, lib.id])?;
+    if file.kind.as_deref().is_none_or(|k| k == lib.kind) {
+        return Ok(());
+    }
+    let root = Path::new(&lib.path);
+    if lib.kind == "series" {
+        let e = parse::parse_episode_path(&video.path, root);
+        conn.execute(
+            "UPDATE files SET item_id = NULL, parsed_title = ?2, parsed_year = ?3, season = ?4, episode = ?5, episode_end = ?6
+             WHERE id = ?1",
+            params![file.id, e.title, e.year, e.season, e.episode, e.episode_end],
+        )?;
+    } else {
+        let p = parse::parse_path(&video.path, root);
+        conn.execute(
+            "UPDATE files SET item_id = NULL, parsed_title = ?2, parsed_year = ?3, season = NULL, episode = NULL, episode_end = NULL
+             WHERE id = ?1",
+            params![file.id, p.title, p.year],
+        )?;
+    }
     Ok(())
 }
 
@@ -432,10 +571,10 @@ async fn match_file(app: &AppHandle, client: Option<&Tmdb>, language: &str, file
     };
 
     let mut tmdb_id = file.hint_tmdb;
-    if tmdb_id.is_none() {
-        if let Some(imdb) = &file.hint_imdb {
-            tmdb_id = client.find_by_imdb(imdb).await?;
-        }
+    if tmdb_id.is_none()
+        && let Some(imdb) = &file.hint_imdb
+    {
+        tmdb_id = client.find_by_imdb(imdb).await?;
     }
     if tmdb_id.is_none() && !file.title.is_empty() {
         let candidates = client.search(&file.title, file.year, language).await?;
@@ -456,30 +595,38 @@ async fn match_file(app: &AppHandle, client: Option<&Tmdb>, language: &str, file
     };
 
     // ¿Ya la conocíamos? (otra copia, una pendiente o una vista cuyo archivo se borró)
-    let existing: Option<(i64, String, bool, i64)> = state
-        .db()
-        .query_row(
-            "SELECT id, title, watchlist, (SELECT COUNT(*) FROM history h WHERE h.item_id = items.id)
-             FROM items WHERE kind = 'movie' AND tmdb_id = ?1 AND matched > 0",
-            [tmdb_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .optional()?;
-    let item = match existing {
-        Some((item, title, watchlist, watched)) => {
-            if watchlist {
+    let existing: Option<(i64, String, bool, i64)> = {
+        // El archivo se enlaza sin soltar la base de datos: una ficha sin archivos ni historial la borra
+        // cualquier limpieza que se cruce (`prune_orphans`).
+        let conn = state.db();
+        let found = conn
+            .query_row(
+                "SELECT id, title, watchlist, (SELECT COUNT(*) FROM history h WHERE h.item_id = items.id)
+                 FROM items WHERE kind = 'movie' AND tmdb_id = ?1 AND matched > 0",
+                [tmdb_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        if let Some((item, _, watchlist, _)) = &found {
+            assign_files(&conn, &[file.id], *item)?;
+            if *watchlist {
                 // Era una pendiente y ya la tienes: sale de Pendientes, como ofrecía el 4.0.
-                state.db().execute("UPDATE items SET watchlist = 0, watchlist_at = NULL WHERE id = ?1", [item])?;
-                notice(app, "pendingAvailable", title.clone(), Some(item), None);
+                conn.execute("UPDATE items SET watchlist = 0, watchlist_at = NULL WHERE id = ?1", [item])?;
             }
-            if watched > 0 {
-                notice(app, "alreadyWatched", title, Some(item), None);
-            }
-            item
         }
-        None => store_details(app, client, "movie", tmdb_id, language, file.item_id, None).await?,
+        found
     };
-    state.db().execute("UPDATE files SET item_id = ?2 WHERE id = ?1", params![file.id, item])?;
+    let Some((item, title, watchlist, watched)) = existing else {
+        let link = |conn: &Connection, item: i64| assign_files(conn, &[file.id], item);
+        store_details(app, client, "movie", tmdb_id, language, file.item_id, None, link).await?;
+        return Ok(());
+    };
+    if watchlist {
+        notice(app, "pendingAvailable", title.clone(), Some(item), None);
+    }
+    if watched > 0 {
+        notice(app, "alreadyWatched", title, Some(item), None);
+    }
     Ok(())
 }
 
@@ -535,18 +682,20 @@ fn assign_files(conn: &Connection, files: &[i64], item: i64) -> Result<()> {
 /// ficha; si no, se busca en TMDb por el nombre de la carpeta.
 async fn match_series(app: &AppHandle, client: Option<&Tmdb>, language: &str, g: SeriesGroup) -> Result<()> {
     let state = app.state::<AppState>();
-    let known: Option<i64> = state
-        .db()
-        .query_row(
-            "SELECT f.item_id FROM files f JOIN items i ON i.id = f.item_id
-             WHERE i.kind = 'series' AND f.parsed_title = ?1 COLLATE NOCASE AND f.parsed_year IS ?2
-               AND (i.matched > 0 OR ?3 OR i.match_failed = 1) LIMIT 1",
-            params![g.title, g.year, client.is_none()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if let Some(item) = known {
-        return assign_files(&state.db(), &g.files, item);
+    {
+        let conn = state.db();
+        let known: Option<i64> = conn
+            .query_row(
+                "SELECT f.item_id FROM files f JOIN items i ON i.id = f.item_id
+                 WHERE i.kind = 'series' AND f.parsed_title = ?1 COLLATE NOCASE AND f.parsed_year IS ?2
+                   AND (i.matched > 0 OR ?3 OR i.match_failed = 1) LIMIT 1",
+                params![g.title, g.year, client.is_none()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(item) = known {
+            return assign_files(&conn, &g.files, item);
+        }
     }
     let placeholder = |failed: bool| -> Result<()> {
         let conn = state.db();
@@ -562,15 +711,18 @@ async fn match_series(app: &AppHandle, client: Option<&Tmdb>, language: &str, g:
     let Some(client) = client else { return placeholder(false) };
     let candidates = client.search_tv(&g.title, g.year, language).await?;
     let Some(tmdb_id) = tmdb::best_match(&candidates, &g.title, g.year) else { return placeholder(true) };
-    let existing: Option<i64> = state
-        .db()
-        .query_row("SELECT id FROM items WHERE kind = 'series' AND tmdb_id = ?1 AND matched > 0", [tmdb_id], |r| r.get(0))
-        .optional()?;
-    let item = match existing {
-        Some(id) => id,
-        None => store_details(app, client, "series", tmdb_id, language, g.item_id, None).await?,
-    };
-    assign_files(&state.db(), &g.files, item)
+    {
+        let conn = state.db();
+        let existing: Option<i64> = conn
+            .query_row("SELECT id FROM items WHERE kind = 'series' AND tmdb_id = ?1 AND matched > 0", [tmdb_id], |r| r.get(0))
+            .optional()?;
+        if let Some(item) = existing {
+            return assign_files(&conn, &g.files, item);
+        }
+    }
+    let link = |conn: &Connection, item: i64| assign_files(conn, &g.files, item);
+    store_details(app, client, "series", tmdb_id, language, g.item_id, None, link).await?;
+    Ok(())
 }
 
 /// Ficha completa de TMDb; en series, con los episodios de todas sus temporadas.
@@ -585,7 +737,12 @@ pub async fn fetch_details(client: &Tmdb, kind: &str, tmdb_id: i64, language: &s
         for (season, r) in seasons.iter().zip(results) {
             match r {
                 Ok(eps) => tv.episodes.extend(eps),
-                Err(e) => eprintln!("[tmdb] temporada {season} de {tmdb_id}: {e:#}"),
+                // TMDb la anuncia pero aún no la tiene: volver a pedirla en cada escaneo no serviría de nada.
+                Err(e) if tmdb::not_found(&e) => {}
+                Err(e) => {
+                    eprintln!("[tmdb] temporada {season} de {tmdb_id}: {e:#}");
+                    tv.failed.push(*season);
+                }
             }
         }
     }
@@ -599,7 +756,10 @@ pub fn item_kind(conn: &Connection, item_id: i64) -> Result<String> {
 
 /// Descarga la ficha de TMDb, la guarda y baja sus imágenes. Devuelve el id del item.
 /// `reuse`: item provisional que pasa a ser esta película. `keep_match`: actualización de un
-/// item existente (no cambia su nivel de coincidencia).
+/// item existente (no cambia su nivel de coincidencia). `link` enlaza la ficha con lo suyo (archivos, historial,
+/// Pendientes) nada más guardarla y sin soltar la base de datos: hasta entonces es una ficha huérfana, y si se
+/// dejara para después de las imágenes la podría borrar otra acción.
+#[allow(clippy::too_many_arguments)]
 async fn store_details(
     app: &AppHandle,
     client: &Tmdb,
@@ -608,12 +768,23 @@ async fn store_details(
     language: &str,
     reuse: Option<i64>,
     keep_match: Option<i64>,
+    link: impl FnOnce(&Connection, i64) -> Result<()>,
 ) -> Result<i64> {
     let details = fetch_details(client, kind, tmdb_id, language).await?;
-    let state = app.state::<AppState>();
-    let item = upsert_details(&state.db(), &details, language, 1, keep_match.or(reuse))?;
+    let item = {
+        let state = app.state::<AppState>();
+        let conn = state.db();
+        let item = upsert_details(&conn, &details, language, 1, keep_match.or(reuse))?;
+        link(&conn, item)?;
+        item
+    };
     download_images(app, item, &details).await;
     Ok(item)
+}
+
+/// Para `store_details` cuando la ficha ya estaba enlazada.
+pub fn no_link(_: &Connection, _: i64) -> Result<()> {
+    Ok(())
 }
 
 /// Guarda la ficha de TMDb. Si ya hay un item con ese `tmdb_id` lo actualiza; si no, reutiliza
@@ -656,7 +827,16 @@ pub fn upsert_details(conn: &Connection, d: &Details, language: &str, matched: i
         ],
     )?;
     if let Some(tv) = &d.tv {
-        tx.execute("DELETE FROM episodes WHERE item_id = ?1", [id])?;
+        // Los de una temporada que no se ha podido descargar se quedan como estaban, y la ficha sin fecha para
+        // volver a intentarlo en el próximo escaneo.
+        let failed = serde_json::to_string(&tv.failed)?;
+        tx.execute(
+            "DELETE FROM episodes WHERE item_id = ?1 AND season NOT IN (SELECT value FROM json_each(?2))",
+            params![id, failed],
+        )?;
+        if !tv.failed.is_empty() {
+            tx.execute("UPDATE items SET updated_at = NULL WHERE id = ?1", [id])?;
+        }
         for e in &tv.episodes {
             tx.execute(
                 "INSERT OR REPLACE INTO episodes (item_id, season, episode, title, overview, air_date, runtime, still_url, rating)
@@ -768,44 +948,46 @@ pub async fn identify_file(app: &AppHandle, file_id: i64, tmdb_id: i64) -> Resul
     Ok(target)
 }
 
-/// El item de esa película de TMDb; si no existe, se crea (con su ficha e imágenes). Devuelve el
-/// id y si es nuevo.
-pub async fn ensure_item(app: &AppHandle, client: &Tmdb, language: &str, tmdb_id: i64) -> Result<(i64, bool)> {
-    let existing: Option<i64> = app
-        .state::<AppState>()
-        .db()
-        .query_row("SELECT id FROM items WHERE kind = 'movie' AND tmdb_id = ?1", [tmdb_id], |r| r.get(0))
-        .optional()?;
-    Ok(match existing {
-        Some(id) => (id, false),
-        None => (store_details(app, client, "movie", tmdb_id, language, None, None).await?, true),
-    })
+/// Enlaza con `link` el item de esa película o serie de TMDb; si no existe, se crea antes (con su ficha e
+/// imágenes). Devuelve el id y si es nuevo.
+pub async fn ensure_item(
+    app: &AppHandle,
+    client: &Tmdb,
+    language: &str,
+    kind: &str,
+    tmdb_id: i64,
+    link: impl FnOnce(&Connection, i64) -> Result<()>,
+) -> Result<(i64, bool)> {
+    {
+        let state = app.state::<AppState>();
+        let conn = state.db();
+        let existing: Option<i64> = conn
+            .query_row("SELECT id FROM items WHERE kind = ?2 AND tmdb_id = ?1", params![tmdb_id, kind], |r| r.get(0))
+            .optional()?;
+        if let Some(id) = existing {
+            link(&conn, id)?;
+            return Ok((id, false));
+        }
+    }
+    Ok((store_details(app, client, kind, tmdb_id, language, None, None, link).await?, true))
 }
 
 /// Añade una película que no está en disco, a Pendientes (`pending`) o a Vistas (`watched`).
 pub async fn add(app: &AppHandle, tmdb_id: i64, list: &str, kind: &str) -> Result<i64> {
     let (client, language) = client(app)?;
-    let state = app.state::<AppState>();
-    let existing: Option<i64> = state
-        .db()
-        .query_row("SELECT id FROM items WHERE kind = ?2 AND tmdb_id = ?1", params![tmdb_id, kind], |r| r.get(0))
-        .optional()?;
-    let item = match existing {
-        Some(id) => id,
-        None => store_details(app, &client, kind, tmdb_id, &language, None, None).await?,
-    };
-    {
-        let conn = state.db();
+    let link = |conn: &Connection, item: i64| -> Result<()> {
         if list == "watched" && kind == "series" {
-            db::set_series_watched(&conn, item, None, true)?;
+            db::set_series_watched(conn, item, None, true)?;
         } else if list == "watched" {
-            db::add_watch(&conn, item, None, "manual")?;
+            db::add_watch(conn, item, None, "manual")?;
         } else {
             conn.execute("UPDATE items SET watchlist = 1, watchlist_at = datetime('now') WHERE id = ?1", [item])?;
         }
-    }
-    if existing.is_none() {
-        let imdb: Option<String> = state.db().query_row("SELECT imdb_id FROM items WHERE id = ?1", [item], |r| r.get(0))?;
+        Ok(())
+    };
+    let (item, new) = ensure_item(app, &client, &language, kind, tmdb_id, link).await?;
+    if new {
+        let imdb: Option<String> = app.state::<AppState>().db().query_row("SELECT imdb_id FROM items WHERE id = ?1", [item], |r| r.get(0))?;
         if let Some(imdb) = imdb {
             let _ = update_imdb_ratings(app, Some(vec![imdb])).await;
         }
@@ -823,7 +1005,7 @@ pub async fn refresh(app: &AppHandle, item_id: i64) -> Result<()> {
         .query_row("SELECT tmdb_id FROM items WHERE id = ?1", [item_id], |r| r.get(0))?;
     let tmdb_id = tmdb_id.ok_or_else(|| anyhow!("not_identified"))?;
     let kind = item_kind(&app.state::<AppState>().db(), item_id)?;
-    store_details(app, &client, &kind, tmdb_id, &language, None, Some(item_id)).await?;
+    store_details(app, &client, &kind, tmdb_id, &language, None, Some(item_id), no_link).await?;
     let imdb: Option<String> =
         app.state::<AppState>().db().query_row("SELECT imdb_id FROM items WHERE id = ?1", [item_id], |r| r.get(0))?;
     if let Some(imdb) = imdb {
@@ -931,4 +1113,197 @@ pub async fn update_imdb_ratings(app: &AppHandle, only: Option<Vec<String>>) -> 
     }
     tx.commit()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tmdb::{EpisodeInfo, TvInfo};
+    use std::path::PathBuf;
+
+    fn conn() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+        db::migrate_for_tests(&conn);
+        conn
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mediahub-scan-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(dir: &Path, file: &str) {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"video").unwrap();
+    }
+
+    fn add(conn: &Connection, path: &Path, kind: &str) {
+        add_folder(conn, &path.to_string_lossy(), kind).unwrap();
+    }
+
+    /// Lo que hace `scan` con las carpetas.
+    fn scan_folders(conn: &Connection) {
+        let all = db::libraries(conn).unwrap();
+        for lib in &all {
+            if let Some(found) = read_folder(lib, nested(lib, &all), &known_paths(conn).unwrap()) {
+                sync_files(conn, lib, &found).unwrap();
+            }
+        }
+    }
+
+    /// Los archivos que hay, como `carpeta/archivo tipo-de-biblioteca`.
+    fn files(conn: &Connection) -> Vec<String> {
+        conn.prepare("SELECT f.path, l.kind FROM files f JOIN libraries l ON l.id = f.library_id ORDER BY f.path")
+            .unwrap()
+            .query_map([], |r| {
+                let (path, kind): (String, String) = (r.get(0)?, r.get(1)?);
+                let mut parts: Vec<&str> = path.rsplit('\\').take(2).collect();
+                parts.reverse();
+                Ok(format!("{} {kind}", parts.join("/")))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn number(conn: &Connection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn finds_changes_and_new_subtitles() {
+        let (conn, dir) = (conn(), tmp("changes"));
+        write(&dir, "Pelis/A (2001).mkv");
+        write(&dir, "Pelis/B (2002).mkv");
+        add(&conn, &dir, "movies");
+        scan_folders(&conn);
+        assert_eq!(files(&conn), ["Pelis/A (2001).mkv movies", "Pelis/B (2002).mkv movies"]);
+        assert_eq!(number(&conn, "SELECT SUM(has_subs) FROM files"), 0);
+
+        std::fs::remove_file(dir.join("Pelis/A (2001).mkv")).unwrap();
+        write(&dir, "Pelis/B (2002).es.srt");
+        write(&dir, "Pelis/C (2003).mkv");
+        let id = number(&conn, "SELECT id FROM files WHERE path LIKE '%B (2002).mkv'");
+        scan_folders(&conn);
+        assert_eq!(files(&conn), ["Pelis/B (2002).mkv movies", "Pelis/C (2003).mkv movies"]);
+        assert_eq!(number(&conn, "SELECT id FROM files WHERE has_subs = 1"), id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_inside_another() {
+        let (conn, dir) = (conn(), tmp("nested"));
+        write(&dir, "Pelis/A (2001).mkv");
+        write(&dir, "Pelis/Saga/B (2002).mkv");
+        write(&dir, "Series/Una/Una S01E02.mkv");
+        // Primero solo la de fuera, de películas: el episodio entra como película.
+        add(&conn, &dir, "movies");
+        scan_folders(&conn);
+        conn.execute("INSERT INTO items (id, title, matched) VALUES (5, 'A mano', 2)", []).unwrap();
+        conn.execute("UPDATE files SET item_id = 5", []).unwrap();
+        // Ya se está mirando: ni la misma ni una de dentro del mismo tipo.
+        for known in [dir.clone(), dir.join("Pelis")] {
+            assert_eq!(add_folder(&conn, &known.to_string_lossy(), "movies").unwrap_err().to_string(), "folder_known");
+        }
+        // Pero sí la de series.
+        add(&conn, &dir.join("Series"), "series");
+        for _ in 0..2 {
+            scan_folders(&conn);
+            assert_eq!(files(&conn), ["Pelis/A (2001).mkv movies", "Saga/B (2002).mkv movies", "Una/Una S01E02.mkv series"]);
+        }
+        // El episodio se identifica de nuevo como tal; las películas conservan su ficha.
+        assert_eq!(number(&conn, "SELECT COUNT(*) FROM files WHERE item_id = 5"), 2);
+        assert_eq!(number(&conn, "SELECT season * 100 + episode FROM files WHERE item_id IS NULL"), 102);
+
+        // Y al revés: la de dentro ya estaba (así podía quedar en versiones anteriores) y se añade una más amplia.
+        conn.execute("INSERT INTO libraries (path, kind) VALUES (?1, 'movies')", [dir.join("Pelis").to_string_lossy()]).unwrap();
+        scan_folders(&conn);
+        assert_eq!(files(&conn).len(), 3);
+        assert_eq!(number(&conn, "SELECT COUNT(*) FROM files WHERE item_id = 5"), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_whole_drive_keeps_its_slash() {
+        let conn = conn();
+        add_folder(&conn, "Q:\\", "movies").unwrap();
+        add_folder(&conn, "R:", "movies").unwrap();
+        add_folder(&conn, "R:\\Series\\", "series").unwrap();
+        let paths: Vec<String> = db::libraries(&conn).unwrap().into_iter().map(|l| l.path).collect();
+        assert_eq!(paths, ["Q:\\", "R:\\", "R:\\Series"]);
+    }
+
+    /// Una carpeta que no se deja leer no es una carpeta vacía.
+    #[test]
+    fn an_unreadable_folder_is_not_an_empty_one() {
+        let (conn, dir) = (conn(), tmp("denied"));
+        write(&dir, "Saga/B (2002).mkv");
+        write(&dir, "C (2003).mkv");
+        add(&conn, &dir, "movies");
+        scan_folders(&conn);
+        std::fs::remove_file(dir.join("C (2003).mkv")).unwrap();
+        let icacls = |args: &[&str]| assert!(std::process::Command::new("icacls").args(args).output().unwrap().status.success());
+        let saga = dir.join("Saga").to_string_lossy().into_owned();
+        let user = std::env::var("USERNAME").unwrap();
+        icacls(&[&saga, "/deny", &format!("{user}:(RD)")]);
+        scan_folders(&conn);
+        icacls(&[&saga, "/remove:d", &user]);
+        // El que sí se sabe que no está, fuera; del otro no se sabe nada.
+        assert_eq!(files(&conn), ["Saga/B (2002).mkv movies"]);
+        std::fs::remove_file(dir.join("Saga/B (2002).mkv")).unwrap();
+        scan_folders(&conn);
+        assert!(files(&conn).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_drive_changes_nothing() {
+        let (conn, dir) = (conn(), tmp("offline"));
+        write(&dir, "A (2001).mkv");
+        add(&conn, &dir, "movies");
+        scan_folders(&conn);
+        std::fs::rename(&dir, dir.with_extension("off")).unwrap();
+        scan_folders(&conn);
+        assert_eq!(files(&conn).len(), 1);
+        let _ = std::fs::remove_dir_all(dir.with_extension("off"));
+    }
+
+    fn series(episodes: &[(i64, i64)], failed: &[i64]) -> Details {
+        let episode = |&(season, episode): &(i64, i64)| EpisodeInfo {
+            season,
+            episode,
+            title: None,
+            overview: None,
+            air_date: None,
+            runtime: None,
+            still_path: None,
+            rating: None,
+        };
+        let tv = TvInfo {
+            status: Some("Ended".into()),
+            episodes: episodes.iter().map(episode).collect(),
+            failed: failed.to_vec(),
+            ..Default::default()
+        };
+        Details { kind: "series", tmdb_id: 1, title: "S".into(), tv: Some(tv), ..Default::default() }
+    }
+
+    /// Al actualizar la ficha, una temporada no se ha podido descargar.
+    #[test]
+    fn a_failed_season_keeps_its_episodes() {
+        let conn = conn();
+        let episodes = |c: &Connection| number(c, "SELECT SUM(season * 10 + episode) FROM episodes");
+        let id = upsert_details(&conn, &series(&[(1, 1), (1, 2), (2, 1)], &[]), "es-ES", 1, None).unwrap();
+        assert!(ongoing_series(&conn).unwrap().is_empty(), "terminada y completa: no se vuelve a pedir");
+        upsert_details(&conn, &series(&[(1, 1)], &[2]), "es-ES", 1, Some(id)).unwrap();
+        assert_eq!(episodes(&conn), 11 + 21, "la 1 se actualiza y la 2 se queda como estaba");
+        assert_eq!(ongoing_series(&conn).unwrap().len(), 1, "se reintenta en el próximo escaneo");
+        upsert_details(&conn, &series(&[(1, 1)], &[]), "es-ES", 1, Some(id)).unwrap();
+        assert_eq!(episodes(&conn), 11);
+        assert!(ongoing_series(&conn).unwrap().is_empty());
+    }
 }

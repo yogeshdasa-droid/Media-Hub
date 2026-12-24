@@ -9,21 +9,39 @@
 
 const DELAY = 500;
 
-/** `setAttribute("title")` y `removeAttribute("title")` (lo que usa React) pasan a `data-tip`. */
+/** `setAttribute("title")` y `removeAttribute("title")` (lo que usa React) pasan a `data-tip`. En los botones que son
+ *  solo un icono el `title` era también su nombre para los lectores de pantalla: pasa a `aria-label`. */
 function redirectTitles() {
   const proto = Element.prototype;
   const set = proto.setAttribute;
   const remove = proto.removeAttribute;
-  proto.setAttribute = function (name: string, value: string) {
-    if (name === "title" && this instanceof HTMLElement) return set.call(this, "data-tip", value);
-    return set.call(this, name, value);
+  /** Los que llevan el `aria-label` puesto aquí. */
+  const named = new WeakSet<Element>();
+  const name = (el: HTMLElement, value: string) => {
+    const nameless = !el.hasAttribute("aria-label") && !el.textContent?.trim() && el.matches("button, a, input, select");
+    if (!named.has(el) && !nameless) return;
+    named.add(el);
+    set.call(el, "aria-label", value);
   };
-  proto.removeAttribute = function (name: string) {
-    if (name === "title" && this instanceof HTMLElement) return remove.call(this, "data-tip");
-    return remove.call(this, name);
+  proto.setAttribute = function (attr: string, value: string) {
+    if (attr === "title" && this instanceof HTMLElement) {
+      name(this, value);
+      return set.call(this, "data-tip", value);
+    }
+    // Uno puesto a mano en el componente manda.
+    if (attr === "aria-label") named.delete(this);
+    return set.call(this, attr, value);
+  };
+  proto.removeAttribute = function (attr: string) {
+    if (attr === "title" && this instanceof HTMLElement) {
+      if (named.delete(this)) remove.call(this, "aria-label");
+      return remove.call(this, "data-tip");
+    }
+    return remove.call(this, attr);
   };
   // Por si alguno ya estaba en el HTML.
   for (const el of document.querySelectorAll<HTMLElement>("[title]")) {
+    name(el, el.getAttribute("title") ?? "");
     set.call(el, "data-tip", el.getAttribute("title") ?? "");
     remove.call(el, "title");
   }

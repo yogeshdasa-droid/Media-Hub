@@ -1,12 +1,15 @@
 {
   "name": "series-hub",
   "private": true,
-  "version": "5.8.0",
+  "version": "5.9.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "lint": "oxlint --deny-warnings src scripts",
+    "texts": "node scripts/check-texts.mjs",
+    "check": "node scripts/check.mjs",
     "tauri": "node scripts/tauri.mjs",
     "libmpv": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/get-libmpv.ps1"
   },
@@ -28,7 +31,8 @@
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^6.0.2",
+    "oxlint": "^1.99.0",
     "typescript": "~6.0.3",
-    "vite": "^8.0.16"
+    "vite": "^8.4.6"
   }
 }

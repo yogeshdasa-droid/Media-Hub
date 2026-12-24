@@ -15,6 +15,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -290,16 +291,26 @@ fn match_local(local: &[Local], name: &str, year: Option<i32>) -> Option<i64> {
         .map(|l| l.id)
 }
 
-/// El item de K-Movies de una película de Letterboxd: el que ya había o uno nuevo desde TMDb.
-async fn resolve(app: &AppHandle, client: Option<&(Tmdb, String)>, local: &[Local], film: &Film) -> Result<Option<(i64, bool)>> {
+/// El item y si es nuevo; `None` si no se ha encontrado.
+type Resolved = Result<Option<(i64, bool)>>;
+
+/// El item de K-Movies de una película de Letterboxd (el que ya había o uno nuevo desde TMDb), con `link` hecho.
+async fn resolve(
+    app: &AppHandle,
+    client: Option<&(Tmdb, String)>,
+    local: &[Local],
+    film: &Film,
+    link: impl FnOnce(&Connection, i64) -> Result<()>,
+) -> Resolved {
     if let Some(id) = match_local(local, &film.name, film.year) {
+        link(&app.state::<AppState>().db(), id)?;
         return Ok(Some((id, false)));
     }
     let Some((client, language)) = client else { return Ok(None) };
     // Letterboxd da los títulos en inglés: se busca en inglés para compararlos bien.
     let candidates = client.search(&film.name, film.year, "en-US").await?;
     let Some(tmdb_id) = tmdb::best_match(&candidates, &film.name, film.year) else { return Ok(None) };
-    library::ensure_item(app, client, language, tmdb_id).await.map(Some)
+    library::ensure_item(app, client, language, "movie", tmdb_id, link).await.map(Some)
 }
 
 fn insert(conn: &Connection, item: i64, day: Option<&str>, rating: Option<f64>) -> Result<()> {
@@ -381,12 +392,17 @@ pub async fn import(app: &AppHandle, path: &Path, with_watchlist: bool) -> Resul
     let local = local_index(&app.state::<AppState>().db())?;
     let total = films.len();
     let done = AtomicUsize::new(0);
+    let summary = Mutex::new(ImportSummary { films: total, ..Default::default() });
     library::emit(app, "letterboxd", 0, total, None);
-    let resolved: Vec<(Film, Result<Option<(i64, bool)>>)> = futures::stream::iter(films)
+    let resolved: Vec<(Film, Resolved)> = futures::stream::iter(films)
         .map(|film| {
-            let (client, local, done) = (client.as_ref(), &local, &done);
+            let (client, local, done, summary) = (client.as_ref(), &local, &done, &summary);
             async move {
-                let r = resolve(app, client, local, &film).await;
+                let link = |conn: &Connection, item: i64| {
+                    let mut s = summary.lock().unwrap_or_else(|e| e.into_inner());
+                    apply(conn, item, &film, with_watchlist, &mut s)
+                };
+                let r = resolve(app, client, local, &film, link).await;
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                 library::emit(app, "letterboxd", n, total, Some(film.name.clone()));
                 (film, r)
@@ -398,11 +414,11 @@ pub async fn import(app: &AppHandle, path: &Path, with_watchlist: bool) -> Resul
 
     // Si no se ha podido buscar nada (sin conexión, clave mala), mejor decirlo que dar todo por no encontrado.
     if resolved.iter().all(|(_, r)| r.is_err()) {
-        let (_, first) = resolved.into_iter().next().expect("hay películas");
-        return Err(first.err().expect("todas fallaron"));
+        let first = resolved.into_iter().find_map(|(_, r)| r.err());
+        return Err(first.unwrap_or_else(|| anyhow::anyhow!("letterboxd_empty")));
     }
 
-    let mut summary = ImportSummary { films: total, ..Default::default() };
+    let mut summary = summary.into_inner().unwrap_or_else(|e| e.into_inner());
     let mut new_imdb = Vec::new();
     {
         let state = app.state::<AppState>();
@@ -416,7 +432,6 @@ pub async fn import(app: &AppHandle, path: &Path, with_watchlist: bool) -> Resul
                             conn.query_row("SELECT imdb_id FROM items WHERE id = ?1", [item], |r| r.get(0))?;
                         new_imdb.extend(imdb);
                     }
-                    apply(&conn, *item, film, with_watchlist, &mut summary)?;
                 }
                 Ok(None) => summary.unmatched.push(film.label()),
                 Err(e) => {
@@ -512,7 +527,7 @@ mod tests {
         assert_eq!(history(&conn, 2), vec![("2023-02-02".into(), Some(5.0), false, "letterboxd".into())]);
         // La watchlist va a Pendientes (una vez).
         assert!(history(&conn, 3).is_empty());
-        assert_eq!(conn.query_row("SELECT watchlist FROM items WHERE id = 3", [], |r| r.get::<_, bool>(0)).unwrap(), true);
+        assert!(conn.query_row("SELECT watchlist FROM items WHERE id = 3", [], |r| r.get::<_, bool>(0)).unwrap());
         assert_eq!((s.viewings, s.ratings, s.pending), (2, 2, 1));
     }
 

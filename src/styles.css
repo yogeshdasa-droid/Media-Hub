@@ -106,6 +106,22 @@ button:disabled {
   outline-offset: 2px;
 }
 
+/* Los diálogos cogen el foco al abrirse (para que el tabulador empiece en ellos), pero no son un botón. */
+[role="dialog"]:focus,
+[role="alertdialog"]:focus {
+  outline: none;
+}
+
+/* Solo para lectores de pantalla. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 ::-webkit-scrollbar {
   width: 12px;
   height: 12px;
@@ -1206,6 +1222,12 @@ input[type="range"]:active::-webkit-slider-thumb {
   margin: 28px 0 0;
   max-width: 760px;
 }
+/* En las series, en dos columnas si caben: así los episodios quedan más arriba. */
+@media (min-width: 1150px) {
+  .detail-facts.two {
+    grid-template-columns: max-content 1fr max-content 1fr;
+  }
+}
 .detail-facts dt {
   color: var(--text-3);
 }
@@ -1524,6 +1546,11 @@ input[type="range"]:active::-webkit-slider-thumb {
 .library-path {
   font-weight: 500;
   word-break: break-all;
+}
+/* Pueden ser casi veinte: con su propia barra, para no alargar los ajustes. */
+.backup-list {
+  max-height: 348px;
+  overflow-y: auto;
 }
 .library-list small {
   color: var(--text-3);
@@ -1907,6 +1934,8 @@ input[type="range"]:active::-webkit-slider-thumb {
   margin: 0;
   color: var(--text-2);
   line-height: 1.55;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 .choice-actions {

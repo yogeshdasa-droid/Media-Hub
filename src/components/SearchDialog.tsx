@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorText } from "../actions";
 import { api, tmdbImage, type Candidate } from "../api";
+import { useModal } from "../modal";
 import { useStore, type Dialog } from "../store";
 
 type SearchDialogProps = Extract<Dialog, { kind: "search" }>;
@@ -38,15 +39,8 @@ export function SearchDialog({ mode, itemId, fileId, mediaKind: initialKind, que
 
   useEffect(() => {
     inputRef.current?.select();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopImmediatePropagation();
-        close();
-      }
-    };
-    window.addEventListener("keydown", onKey, { capture: true });
-    return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, []);
+  const box = useModal(close);
 
   // Busca al dejar de escribir.
   useEffect(() => {
@@ -97,9 +91,11 @@ export function SearchDialog({ mode, itemId, fileId, mediaKind: initialKind, que
   return (
     <motion.div className="modal-backdrop" onClick={close} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <motion.div
+        ref={box}
         className="modal search-dialog"
         role="dialog"
         aria-modal="true"
+        aria-label={t(`search.title_${mode}`)}
         onClick={(e) => e.stopPropagation()}
         initial={{ opacity: 0, y: 24, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}

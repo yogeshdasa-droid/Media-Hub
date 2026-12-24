@@ -42,8 +42,8 @@ pub fn movie_hash(path: &Path) -> Result<String> {
     for offset in [0, size - CHUNK] {
         f.seek(SeekFrom::Start(offset))?;
         f.read_exact(&mut buf)?;
-        for w in buf.chunks_exact(8) {
-            hash = hash.wrapping_add(u64::from_le_bytes(w.try_into().unwrap()));
+        for w in buf.as_chunks().0 {
+            hash = hash.wrapping_add(u64::from_le_bytes(*w));
         }
     }
     Ok(format!("{hash:016x}"))

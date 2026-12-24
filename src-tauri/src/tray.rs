@@ -2,14 +2,14 @@
 //! él), esconderse mientras se ve una película, recordar el tamaño y la posición de la ventana e
 //! iniciar con Windows.
 
-use crate::{AppState, db, player};
+use crate::{AppState, db, player, transfers};
 use anyhow::{Result, anyhow};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
 
 const TRAY: &str = "main";
 /// Argumento con el que Windows arranca K-Movies al iniciar sesión.
@@ -25,6 +25,8 @@ pub struct Desktop {
     hidden_for_play: AtomicBool,
     /// "Salir" desde el icono: cerrar la ventana cierra de verdad.
     quitting: AtomicBool,
+    /// Ya se ha preguntado por las copias en marcha: se cierra sin volver a preguntar.
+    leaving: AtomicBool,
     /// La interfaz ya ha pintado y la ventana se ha enseñado (o se ha dejado escondida).
     ready: AtomicBool,
 }
@@ -109,8 +111,28 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+/// Con copias en marcha no se cierra sin más: la interfaz pregunta y, si se quiere salir igualmente, llama a
+/// `quit_app`. Devuelve si hay que esperar a la respuesta.
+fn ask_before_leaving(app: &AppHandle) -> bool {
+    if desktop(app).leaving.load(Ordering::SeqCst) || !transfers::active(app) {
+        return false;
+    }
+    show_main(app);
+    let _ = app.emit("confirm-quit", ());
+    true
+}
+
+/// Salir sin preguntar.
+pub fn quit_now(app: &AppHandle) {
+    desktop(app).leaving.store(true, Ordering::SeqCst);
+    quit(app);
+}
+
 /// "Salir" desde el icono: cierra las películas (guardan por dónde iban) y la ventana.
 fn quit(app: &AppHandle) {
+    if ask_before_leaving(app) {
+        return;
+    }
     desktop(app).quitting.store(true, Ordering::SeqCst);
     player::close_all(app);
     match main_window(app) {
@@ -191,6 +213,10 @@ pub fn on_main_event(app: &AppHandle, w: &WebviewWindow, event: &WindowEvent) {
             if !desktop(app).quitting.load(Ordering::SeqCst) && flag(&settings(app), "closeToTray") && ensure_tray(app) {
                 api.prevent_close();
                 let _ = w.hide();
+                return;
+            }
+            if ask_before_leaving(app) {
+                api.prevent_close();
                 return;
             }
             // Cerrar K-Movies cierra también las películas (y guarda por dónde ibas).

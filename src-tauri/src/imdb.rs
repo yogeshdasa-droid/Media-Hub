@@ -1,6 +1,7 @@
 //! Notas de IMDb a partir del dataset público `title.ratings.tsv.gz` (uso personal, se
 //! actualiza a diario, ~9 MB). Evita depender de OMDb y de sus límites de peticiones.
 
+use crate::net;
 use anyhow::Result;
 use flate2::read::GzDecoder;
 use std::collections::HashMap;
@@ -23,7 +24,7 @@ pub async fn ensure_dataset(http: &reqwest::Client, path: &Path) -> Result<()> {
         return Ok(());
     }
     let download = async {
-        let bytes = http.get(URL).send().await?.error_for_status()?.bytes().await?;
+        let bytes = net::download(http.get(URL), |_| {}).await?;
         let tmp = path.with_extension("part");
         tokio::fs::write(&tmp, &bytes).await?;
         tokio::fs::rename(&tmp, path).await?;

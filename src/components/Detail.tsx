@@ -329,7 +329,7 @@ export function Detail({ item }: { item: Item }) {
               </div>
             ) : null}
 
-            <dl className="detail-facts">
+            <dl className={series ? "detail-facts two" : "detail-facts"}>
               {directors.length > 0 && (
                 <>
                   <dt>{t(series ? "series.creator" : "detail.director", { count: directors.length })}</dt>
@@ -390,6 +390,9 @@ export function Detail({ item }: { item: Item }) {
           </div>
         </div>
 
+        {/* Los episodios, lo primero: es a lo que se entra en una serie. */}
+        {series && detail && <SeriesEpisodes item={item} episodes={detail.episodes} onError={(e) => setError(errorText(String(e)))} />}
+
         {cast.length > 0 && (
           <section className="detail-section">
             <h3>{t("detail.cast")}</h3>
@@ -408,8 +411,6 @@ export function Detail({ item }: { item: Item }) {
         )}
 
         <WatchProviders item={item} />
-
-        {series && detail && <SeriesEpisodes item={item} episodes={detail.episodes} onError={(e) => setError(errorText(String(e)))} />}
 
         {detail && files.length > 0 && (
           <section className="detail-section">

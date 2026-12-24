@@ -4,6 +4,7 @@ import { motion } from "motion/react";
 import { Component, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api";
+import { modalOpen } from "../modal";
 import { useStore } from "../store";
 import { episodeTitle, podcastTitle, usePodcasts, type PodcastPlay } from "../podcasts";
 
@@ -100,7 +101,7 @@ export function PodcastPlayer({ playing }: { playing: PodcastPlay }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || usePodcasts.getState().view !== "full") return;
+      if (e.key !== "Escape" || usePodcasts.getState().view !== "full" || modalOpen()) return;
       e.stopImmediatePropagation();
       setMini(true);
     };

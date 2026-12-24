@@ -403,9 +403,22 @@ export interface LetterboxdImport {
 export interface Update {
   version: string;
   notes: string;
-  url: string;
+}
+
+/** Una copia de seguridad de la base de datos. */
+export interface Backup {
+  path: string;
+  /** `AAAA-MM-DD`, o `AAAA-MM-DD HH:MM` en las de antes de restaurar. */
+  date: string;
   size: number;
-  digest: string | null;
+  /** Se hizo sola antes de volver a otra copia. */
+  beforeRestore: boolean;
+}
+
+export interface BackupInfo {
+  dir: string;
+  last: string | null;
+  copies: Backup[];
 }
 
 export interface AppInfo {
@@ -435,8 +448,10 @@ export const api = {
   recommendations: (id: number) => invoke<Recommendation[]>("recommendations", { id }),
   watchStats: () => invoke<WatchStats>("watch_stats"),
   calendar: () => invoke<CalendarEntry[]>("calendar"),
-  backupInfo: () => invoke<{ dir: string; last: string | null }>("backup_info"),
+  backupInfo: () => invoke<BackupInfo>("backup_info"),
   backupNow: () => invoke<string>("backup_now"),
+  /** Vuelve a una copia. Después hay que recargar la interfaz. */
+  restoreBackup: (path: string) => invoke<void>("restore_backup", { path }),
   watchProviders: (id: number, region: string) => invoke<WatchProviders | null>("watch_providers", { id, region }),
   linkPlaylist: (id: number, season: number, url: string) => invoke<number>("link_playlist", { id, season, url }),
   unlinkPlaylist: (id: number, season: number) => invoke<void>("unlink_playlist", { id, season }),
@@ -524,7 +539,9 @@ export const api = {
   personCredits: (tmdbId: number) => invoke<PersonCredit[]>("person_credits", { tmdbId }),
   checkUpdate: () => invoke<Update | null>("check_update"),
   /** Descarga e instala la actualización y reinicia la app. */
-  installUpdate: (update: Update) => invoke<void>("install_update", { update }),
+  installUpdate: () => invoke<void>("install_update"),
+  /** Sale aunque haya copias de archivos en marcha (las cancela). */
+  quitApp: () => invoke<void>("quit_app"),
   userLocales: () => invoke<Record<string, Record<string, unknown>>>("user_locales"),
 };
 
@@ -544,6 +561,8 @@ export const onPlayerState = (cb: (p: PlayerState) => void): Promise<UnlistenFn>
   getCurrentWebviewWindow().listen<PlayerState>("player-state", (e) => cb(e.payload));
 
 export const onKlogSynced = (cb: () => void): Promise<UnlistenFn> => listen("klog-synced", () => cb());
+/** Se ha pedido salir con copias en marcha. */
+export const onConfirmQuit = (cb: () => void): Promise<UnlistenFn> => listen("confirm-quit", () => cb());
 export const onLibraryChanged = (cb: () => void): Promise<UnlistenFn> => listen("library-changed", () => cb());
 
 /** Ruta local de la caché → URL que puede cargar el WebView. */

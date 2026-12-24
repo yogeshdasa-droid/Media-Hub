@@ -405,7 +405,11 @@
     "skipIntro_off": "No",
     "skipIntroHint": "Usa los capítulos del archivo. Si no los trae, encuentra la sintonía comparando el sonido con otros episodios de la temporada; la primera vez tarda unos segundos.",
     "nav_opensubtitles": "Subtítulos y plataformas",
-    "nav_backup": "Copia de seguridad"
+    "nav_backup": "Copia de seguridad",
+    "removeTitle": "¿Quitar esta carpeta de la biblioteca?",
+    "removeMessage_one": "{{path}}\n\nSu {{count}} archivo sale del catálogo. El vídeo sigue en el disco, y se conservan lo que has visto, tus notas y Pendientes. Se pierde por dónde ibas, lo identificado a mano y lo que hubieras cambiado en el reproductor para ese archivo.",
+    "removeMessage_other": "{{path}}\n\nSus {{count}} archivos salen del catálogo. Los vídeos siguen en el disco, y se conservan lo que has visto, tus notas y Pendientes. Se pierde por dónde ibas, lo identificado a mano y lo que hubieras cambiado en el reproductor para cada archivo.",
+    "removeConfirm": "Quitar carpeta"
   },
   "welcome": {
     "title": "Bienvenido a Media Hub",
@@ -495,7 +499,14 @@
     "playlist_not_found": "No se encuentra la lista (¿es privada?).",
     "bad_channel": "Ese enlace no es de un canal de YouTube.",
     "channel_not_found": "No se encuentra el canal.",
-    "channel_no_playlists": "Ese canal no tiene listas públicas."
+    "channel_no_playlists": "Ese canal no tiene listas públicas.",
+    "network": "El servidor no contesta. Comprueba la conexión a internet.",
+    "folder_known": "Esa carpeta ya está en la biblioteca (o dentro de una que está).",
+    "transfers_running": "Se están copiando archivos: espera a que terminen o cancélalos.",
+    "download_incomplete": "La descarga se ha cortado. Inténtalo de nuevo.",
+    "backup_dir_unavailable": "No se puede usar la carpeta de las copias. ¿Está conectada la unidad?",
+    "backup_corrupt": "Esa copia está dañada o no es de Media Hub.",
+    "backup_newer": "Esa copia es de una versión más nueva de Media Hub. Actualiza antes la app."
   },
   "conflict": {
     "title": "Ese nombre ya existe",
@@ -657,13 +668,19 @@
     "hint": "Recomendaciones de TMDb. Pulsa una que no tengas para añadirla a Pendientes."
   },
   "backup": {
-    "hint": "Una copia al día de tu base de datos (lo visto, notas, listas y ajustes). Se guardan las últimas 14. Pulsa la carpeta para cambiarla.",
+    "hint": "Una copia al día de tu base de datos (lo visto, notas, listas y ajustes). Se guardan las últimas 14. Pulsa la carpeta para cambiarla. Si su unidad no está conectada, la copia se guarda en la carpeta de datos de la app.",
     "change": "Cambiar carpeta",
     "last": "Última copia: {{date}}",
     "never": "Aún no hay ninguna copia.",
     "now": "Hacer copia ahora",
     "auto": "Hacer una copia al día automáticamente",
-    "done": "Copia guardada en {{path}}"
+    "done": "Copia guardada en {{path}}",
+    "goBack": "Volver a una copia…",
+    "goBackHint": "Tu biblioteca vuelve a como estaba ese día. Tus vídeos no se tocan.",
+    "restore": "Restaurar",
+    "restoreTitle": "¿Volver a esta copia?",
+    "restoreMessage": "La biblioteca, el historial, las notas y los ajustes vuelven a como estaban el {{date}}; lo de después se sustituye. Antes se guarda cómo está todo ahora, y sale en esta lista por si quieres deshacerlo.",
+    "beforeRestore": "guardada antes de restaurar"
   },
   "podcasts": {
     "title": "Podcasts",
@@ -732,5 +749,11 @@
     "newCount_other": "{{count}} nuevos",
     "noLists": "Ninguna lista coincide.",
     "backTo": "Volver a {{name}}"
+  },
+  "quit": {
+    "title": "Se están copiando archivos",
+    "message": "Si sales ahora, se cancelan las copias que no hayan terminado. Los archivos originales se quedan donde están.",
+    "leave": "Salir igualmente",
+    "stay": "Seguir copiando"
   }
 }

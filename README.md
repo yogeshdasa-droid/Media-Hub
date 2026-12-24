@@ -18,6 +18,7 @@
 >   segundos; después queda guardado). En los créditos finales, el botón pasa al siguiente episodio y da este por visto.
 >   En Ajustes → Reproductor se puede hacer que las cabeceras se salten solas, o quitarlo.
 > - Una sola app para todo: la primera vez importa también la biblioteca de K-Movies (películas, historial, progreso).
+> - Una carpeta de series puede estar dentro de una de películas (o al revés): cada vídeo es de la más concreta.
 > - **Actualizaciones** dentro de la app: comprueba las Releases de GitHub al abrir, verifica el SHA-256 y se reinicia
 >   con la versión nueva.
 > - **Subtítulos** de [OpenSubtitles](https://www.opensubtitles.com) (con tu propia clave gratuita): búsqueda por hash del
@@ -37,7 +38,9 @@
 >   rachas, horas por mes, series más vistas).
 > - **Recomendaciones** de TMDb en cada ficha y en Inicio ("Porque viste…", a partir de lo último que has visto), con un
 >   clic para añadirlas a Pendientes.
-> - **Copia de seguridad** diaria de la base de datos (por defecto en `G:\Series Hub Backup`, se guardan 14).
+> - **Copia de seguridad** diaria de la base de datos (por defecto en `G:\Series Hub Backup`, se guardan 14). Si esa
+>   unidad no está conectada, se guarda en la carpeta de datos. En Ajustes → Copia de seguridad se puede **volver a
+>   cualquiera de ellas**; antes se guarda cómo está todo, por si hay que deshacerlo.
 > - **Podcasts** de tus series y películas: se pega el enlace de una lista de YouTube (p. ej. el podcast oficial de
 >   *Alien: Earth*) y se enlaza sola con la serie de la biblioteca. Portada, episodios con duración, fecha y
 >   descripción, "Continuar · Ep. 3", visto/no visto, aviso de episodios nuevos y aviso de **spoiler** si aún no has
@@ -135,6 +138,7 @@ Requisitos: [Node.js](https://nodejs.org) 20+, [Rust](https://rustup.rs) y las *
 npm install
 npm run libmpv         # descarga libmpv-2.dll para el reproductor integrado (una vez)
 npm run tauri dev      # desarrollo, con recarga en caliente
+npm run check          # todas las comprobaciones: textos, estilo, tipos y pruebas
 npm run tauri build    # bin/K-Movies.exe (copiado de src-tauri/target/release), con todo dentro
 cd src-tauri && cargo test
 ```

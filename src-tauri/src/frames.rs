@@ -84,6 +84,11 @@ pub async fn missing(app: &AppHandle) -> Result<()> {
         let rel = format!("{FOLDER}/{id}.jpg");
         let dest: PathBuf = state.cache_dir.join(&rel);
         let video = PathBuf::from(path);
+        // Si el vídeo no está (un disco sin conectar), no se apunta como fallido: se intentará cuando vuelva.
+        let there = video.clone();
+        if !tauri::async_runtime::spawn_blocking(move || there.is_file()).await? {
+            continue;
+        }
         let ok = tauri::async_runtime::spawn_blocking(move || extract(&video, &dest)).await?;
         if let Err(e) = &ok {
             eprintln!("[frames] {title}: {e:#}");

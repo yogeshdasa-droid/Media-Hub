@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { useEffect } from "react";
+import { useModal } from "../modal";
 import { useStore, type Choice } from "../store";
 
 /** Pregunta con varias respuestas, con el estilo de la app. Esc o clic fuera = cancelar. */
@@ -8,21 +8,12 @@ export function ChoiceDialog({ choice }: { choice: Choice }) {
     useStore.setState({ choice: null });
     choice.resolve(value);
   };
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopImmediatePropagation();
-        answer(null);
-      }
-    };
-    window.addEventListener("keydown", onKey, { capture: true });
-    return () => window.removeEventListener("keydown", onKey, { capture: true });
-  });
+  const box = useModal(() => answer(null));
 
   return (
     <motion.div className="modal-backdrop choice-backdrop" onClick={() => answer(null)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <motion.div
+        ref={box}
         className="modal choice"
         role="alertdialog"
         aria-modal="true"

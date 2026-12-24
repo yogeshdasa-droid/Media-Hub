@@ -5,6 +5,7 @@ use crate::{AppState, db, library, player, players, tray};
 use anyhow::{Result, anyhow, bail};
 use rusqlite::OptionalExtension;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -40,11 +41,32 @@ pub struct NowPlaying {
 }
 
 #[derive(Default)]
-pub struct Sessions(Mutex<Vec<NowPlaying>>);
+pub struct Sessions {
+    playing: Mutex<Vec<NowPlaying>>,
+    /// Las que se están abriendo (aún sin ventana).
+    opening: Mutex<HashSet<i64>>,
+}
 
 impl Sessions {
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<NowPlaying>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.playing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Apunta que se está abriendo; `None` si ya se estaba. Deja de contar al soltar lo que devuelve.
+    fn start_opening(&self, item_id: i64) -> Option<Opening<'_>> {
+        let new = self.opening.lock().unwrap_or_else(|e| e.into_inner()).insert(item_id);
+        new.then_some(Opening { sessions: self, item_id })
+    }
+}
+
+struct Opening<'a> {
+    sessions: &'a Sessions,
+    item_id: i64,
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        self.sessions.opening.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.item_id);
     }
 }
 
@@ -109,9 +131,6 @@ fn resolve(app: &AppHandle, item_id: i64, file_id: Option<i64>, from_start: bool
         None => db::largest_file(&conn, item_id)?.ok_or_else(|| anyhow!("file_missing"))?,
     };
     let file = PathBuf::from(file);
-    if !file.exists() {
-        bail!("file_missing");
-    }
     let mut title: String = conn.query_row("SELECT title FROM items WHERE id = ?1", [item_id], |r| r.get(0))?;
     let start = match resume {
         _ if from_start => None,
@@ -124,15 +143,13 @@ fn resolve(app: &AppHandle, item_id: i64, file_id: Option<i64>, from_start: bool
     if series {
         title = episode_title(&conn, &title, file_id)?;
     }
-    Ok(Resolved {
-        item_id,
-        file_id,
-        file,
-        start,
-        title,
-        player: db::setting(&conn, "playerPath")?.filter(|p| !p.is_empty()),
-        fullscreen: false,
-    })
+    let player = db::setting(&conn, "playerPath")?.filter(|p| !p.is_empty());
+    // Sin la base de datos: con una unidad de red apagada, Windows tarda en contestar y se pararía toda la app.
+    drop(conn);
+    if !file.exists() {
+        bail!("file_missing");
+    }
+    Ok(Resolved { item_id, file_id, file, start, title, player, fullscreen: false })
 }
 
 /// "Serie · S01E03 · Título del episodio".
@@ -188,14 +205,18 @@ pub fn play_next(app: &AppHandle, item_id: i64, file_id: i64, fullscreen: bool, 
 /// Se pueden ver varias películas a la vez; si esa ya se está viendo en el integrado, se trae su
 /// ventana al frente.
 pub fn play(app: &AppHandle, item_id: i64, file_id: Option<i64>, from_start: bool) -> Result<()> {
-    let window = app.state::<AppState>().sessions.lock().iter().find(|s| s.item_id == item_id).map(|s| s.window.clone());
-    match window {
-        Some(Some(label)) => {
-            player::focus(app, &label);
-            return Ok(());
+    let state = app.state::<AppState>();
+    // Doble clic en Reproducir: el segundo no abre otra ventana.
+    let Some(_opening) = state.sessions.start_opening(item_id) else { return Ok(()) };
+    for _ in 0..30 {
+        let window = state.sessions.lock().iter().find(|s| s.item_id == item_id).map(|s| s.window.clone());
+        match window {
+            Some(Some(label)) if player::focus(app, &label) => return Ok(()),
+            // Se acaba de cerrar y aún está guardando por dónde iba: se espera y se abre de nuevo.
+            Some(Some(_)) => std::thread::sleep(Duration::from_millis(100)),
+            Some(None) => bail!("already_playing"),
+            None => break,
         }
-        Some(None) => bail!("already_playing"),
-        None => {}
     }
     let r = resolve(app, item_id, file_id, from_start)?;
     let internal = match r.player.as_deref() {
@@ -386,4 +407,21 @@ fn mark_watched(app: &AppHandle, item_id: i64, file_id: i64) {
     // El aviso lleva el visionado para poder ponerle nota desde ahí mismo.
     library::notice(app, "markedWatched", title, Some(item_id), Some(entry.to_string()));
     let _ = app.emit("library-changed", ());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_title_is_opened_once() {
+        let sessions = Sessions::default();
+        let first = sessions.start_opening(1);
+        assert!(first.is_some());
+        assert!(sessions.start_opening(1).is_none());
+        assert!(sessions.start_opening(2).is_some());
+        // Al terminar de abrirse (o fallar) se puede volver a intentar.
+        drop(first);
+        assert!(sessions.start_opening(1).is_some());
+    }
 }

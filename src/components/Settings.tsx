@@ -1,15 +1,16 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, Eye, EyeOff, FolderPlus, Loader2, RefreshCw, Trash2, X } from "lucide-react";
+import { Check, Eye, EyeOff, FolderPlus, History, Loader2, RefreshCw, Trash2, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { rescanWhenFree, addLibraryFolder, checkForUpdates } from "../actions";
-import { api, parseDbDate, type Player } from "../api";
+import { addLibraryFolder, askChoice, checkForUpdates, errorText, removeLibraryFolder, rescanWhenFree } from "../actions";
+import { api, parseDbDate, type Backup, type BackupInfo, type Player } from "../api";
 import { available, setLanguage } from "../i18n";
 import { defaultMetadataLanguage, META_LANGUAGES } from "../languages";
+import { useModal } from "../modal";
 import { useStore } from "../store";
-import { formatDate } from "../util";
+import { formatDate, formatSize } from "../util";
 import { LetterboxdSettings } from "./LetterboxdSettings";
 import { watchRegion } from "./WatchProviders";
 import { SubtitleSettings } from "./SubtitleSettings";
@@ -19,7 +20,8 @@ function BackupSettings() {
   const { t } = useTranslation();
   const settings = useStore((s) => s.settings);
   const { setSetting } = useStore.getState();
-  const [info, setInfo] = useState<{ dir: string; last: string | null } | null>(null);
+  const [info, setInfo] = useState<BackupInfo | null>(null);
+  const [showCopies, setShowCopies] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const load = () => api.backupInfo().then(setInfo, () => setInfo(null));
@@ -42,8 +44,33 @@ function BackupSettings() {
       setMsg({ ok: true, text: t("backup.done", { path }) });
       await load();
     } catch (e) {
-      setMsg({ ok: false, text: String(e) });
+      setMsg({ ok: false, text: errorText(String(e)) });
     } finally {
+      setBusy(false);
+    }
+  };
+  const dateOf = (c: Backup) =>
+    c.date.length > 10
+      ? formatDate(new Date(c.date.replace(" ", "T")), { dateStyle: "medium", timeStyle: "short" })
+      : formatDate(parseDbDate(c.date));
+  const restore = async (c: Backup) => {
+    const answer = await askChoice({
+      title: t("backup.restoreTitle"),
+      message: t("backup.restoreMessage", { date: dateOf(c) }),
+      options: [
+        { value: "cancel", label: t("common.cancel") },
+        { value: "restore", label: t("backup.restore"), kind: "danger" },
+      ],
+    });
+    if (answer !== "restore") return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.restoreBackup(c.path);
+      // Todo lo que hay en pantalla (fichas, ajustes, idioma) es de la base de datos de antes.
+      window.location.reload();
+    } catch (e) {
+      setMsg({ ok: false, text: errorText(String(e)) });
       setBusy(false);
     }
   };
@@ -61,7 +88,36 @@ function BackupSettings() {
       <button className="btn" onClick={() => void now()} disabled={busy}>
         {busy ? <Loader2 size={16} className="spin" /> : <RefreshCw size={16} />}
         {t("backup.now")}
-      </button>
+      </button>{" "}
+      {!!info?.copies.length && (
+        <button className="btn" onClick={() => setShowCopies(!showCopies)} aria-expanded={showCopies}>
+          <History size={16} />
+          {t("backup.goBack")}
+        </button>
+      )}
+      {showCopies && (
+        <>
+          <p className="hint">{t("backup.goBackHint")}</p>
+          <ul className="library-list backup-list">
+            {info?.copies.map((c) => (
+              <li key={c.path}>
+                <div>
+                  <div className="library-path" title={c.path}>
+                    {dateOf(c)}
+                  </div>
+                  <small>
+                    {formatSize(c.size)}
+                    {c.beforeRestore && ` · ${t("backup.beforeRestore")}`}
+                  </small>
+                </div>
+                <button className="btn small" onClick={() => void restore(c)} disabled={busy}>
+                  {t("backup.restore")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <label className="check settings-check">
         <input
           type="checkbox"
@@ -146,7 +202,7 @@ export function Settings() {
   const libraries = useStore((s) => s.libraries);
   const info = useStore((s) => s.info);
   const busy = useStore((s) => s.scan != null);
-  const { setSetting, refreshLibraries, openSettings } = useStore.getState();
+  const { setSetting, openSettings } = useStore.getState();
 
   const [key, setKey] = useState(settings.tmdbKey ?? "");
   const [showKey, setShowKey] = useState(false);
@@ -159,10 +215,8 @@ export function Settings() {
     void api.internalPlayerAvailable().then(setInternal);
     // El reproductor (otra ventana) también guarda ajustes: volumen y estilo de los subtítulos.
     void api.getSettings().then((s) => useStore.setState({ settings: s }));
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && openSettings(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [openSettings]);
+  }, []);
+  const box = useModal(() => openSettings(false));
 
   /** Comprueba la clave con TMDb y, si vale, la guarda (y se identifica la biblioteca con ella). */
   const saveKey = async (raw: string) => {
@@ -192,11 +246,6 @@ export function Settings() {
   }, [key]);
 
   const addFolder = () => void addLibraryFolder();
-
-  const removeFolder = async (id: number) => {
-    await api.removeLibrary(id);
-    await refreshLibraries();
-  };
 
   const pickPlayer = async () => {
     const file = await open({ multiple: false, title: t("settings.choosePlayer"), filters: [{ name: "exe", extensions: ["exe"] }] });
@@ -269,6 +318,7 @@ export function Settings() {
   return (
     <motion.div className="modal-backdrop" onClick={() => openSettings(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <motion.div
+        ref={box}
         className="modal settings"
         role="dialog"
         aria-modal="true"
@@ -438,7 +488,7 @@ export function Settings() {
                         {l.lastScan && ` · ${t("settings.lastScan", { date: formatDate(parseDbDate(l.lastScan), { dateStyle: "short", timeStyle: "short" }) })}`}
                       </small>
                     </div>
-                    <button className="icon-btn small danger" onClick={() => void removeFolder(l.id)} title={t("settings.removeFolder")}>
+                    <button className="icon-btn small danger" onClick={() => void removeLibraryFolder(l)} title={t("settings.removeFolder")}>
                       <Trash2 size={16} />
                     </button>
                   </li>

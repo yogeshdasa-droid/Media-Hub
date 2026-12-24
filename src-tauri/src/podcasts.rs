@@ -90,6 +90,16 @@ struct Page {
     videos: Vec<Video>,
 }
 
+/// El trozo de la página que va de `start` hasta el siguiente vídeo o lista, de 20 000 bytes como mucho y sin
+/// cortar una letra por la mitad.
+fn chunk(text: &str, start: usize, next: Option<usize>) -> &str {
+    let mut end = next.unwrap_or(text.len()).min(start + 20_000);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[start..end]
+}
+
 /// Página de la lista: metadatos `og:` y cada vídeo con su duración.
 fn parse_page(html: &str) -> Page {
     let mut page = Page { title: None, description: None, cover: None, videos: Vec::new() };
@@ -105,8 +115,7 @@ fn parse_page(html: &str) -> Page {
     let mut seen = HashSet::new();
     let starts: Vec<usize> = PAGE_ITEM.find_iter(html).map(|m| m.end()).collect();
     for (i, &start) in starts.iter().enumerate() {
-        let end = starts.get(i + 1).copied().unwrap_or(html.len()).min(start + 20_000);
-        let chunk = &html[start..end];
+        let chunk = chunk(html, start, starts.get(i + 1).copied());
         let Some(id) = PAGE_ID.captures(chunk).and_then(|c| c.get(1).or(c.get(2))).map(|m| m.as_str().to_string()) else {
             continue;
         };
@@ -303,7 +312,15 @@ pub fn save(conn: &Connection, list_id: &str, feed: &Feed, channel: Option<i64>)
     if feed.complete {
         let keep: HashSet<&str> = feed.videos.iter().map(|v| v.id.as_str()).collect();
         for gone in existing.iter().filter(|v| !keep.contains(v.as_str())) {
-            tx.execute("DELETE FROM podcast_episodes WHERE podcast_id = ?1 AND video_id = ?2", params![id, gone])?;
+            // Los vistos o empezados se quedan (al final): si YouTube ha contestado a medias, no se pierde por dónde ibas.
+            tx.execute(
+                "DELETE FROM podcast_episodes WHERE podcast_id = ?1 AND video_id = ?2 AND progress = 0 AND watched_at IS NULL",
+                params![id, gone],
+            )?;
+            tx.execute(
+                "UPDATE podcast_episodes SET position = ?3 WHERE podcast_id = ?1 AND video_id = ?2",
+                params![id, gone, feed.videos.len() as i64],
+            )?;
         }
     }
     tx.commit()?;
@@ -388,6 +405,8 @@ static CHANNEL_PATH: LazyLock<Regex> = LazyLock::new(|| {
 });
 static VIDEO_COUNT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#""text":"([\d,.]+) (?:videos?|episodes?|lessons?)""#).unwrap());
+static LIST_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""contentId":"([A-Za-z0-9_-]{10,})""#).unwrap());
+static THUMB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https://i\.ytimg\.com/vi/([A-Za-z0-9_-]{11})/").unwrap());
 static CONTINUATION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?s)"continuationItemRenderer":\{.*?"token":"([^"]+)""#).unwrap()
 });
@@ -420,12 +439,11 @@ pub struct ChannelFeed {
 fn parse_channel_lists(text: &str, out: &mut Vec<ChannelList>) {
     let starts: Vec<usize> = text.match_indices("\"lockupViewModel\"").map(|(i, m)| i + m.len()).collect();
     for (i, &start) in starts.iter().enumerate() {
-        let end = starts.get(i + 1).copied().unwrap_or(text.len()).min(start + 20_000);
-        let chunk = &text[start..end];
+        let chunk = chunk(text, start, starts.get(i + 1).copied());
         if !chunk.contains("LOCKUP_CONTENT_TYPE_PLAYLIST") {
             continue;
         }
-        let Some(id) = Regex::new(r#""contentId":"([A-Za-z0-9_-]{10,})""#).unwrap().captures(chunk).map(|c| c[1].to_string()) else {
+        let Some(id) = LIST_ID.captures(chunk).map(|c| c[1].to_string()) else {
             continue;
         };
         if out.iter().any(|l| l.list_id == id) {
@@ -437,10 +455,7 @@ fn parse_channel_lists(text: &str, out: &mut Vec<ChannelList>) {
         if videos == Some(0) {
             continue;
         }
-        let thumb = Regex::new(r#"https://i\.ytimg\.com/vi/([A-Za-z0-9_-]{11})/"#)
-            .unwrap()
-            .captures(chunk)
-            .map(|c| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", &c[1]));
+        let thumb = THUMB.captures(chunk).map(|c| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", &c[1]));
         out.push(ChannelList { list_id: id, title, thumb, videos });
     }
 }
@@ -639,6 +654,23 @@ mod tests {
         feed.complete = true;
         save(&conn, "PL1", &feed, None).unwrap();
         assert_eq!(list(&conn).unwrap()[0].episodes.len(), 2);
+        // Menos lo que ya se ha visto.
+        feed.videos.retain(|v| v.id != "AVB-NDYjYgs");
+        save(&conn, "PL1", &feed, None).unwrap();
+        let p = &list(&conn).unwrap()[0];
+        assert_eq!(p.episodes.len(), 2);
+        assert_eq!((p.episodes[1].video_id.as_str(), p.episodes[1].watched_at.is_some()), ("AVB-NDYjYgs", true));
+    }
+
+    /// El texto de cada vídeo se corta a los 20 000 bytes, que pueden caer en mitad de una letra.
+    #[test]
+    fn long_texts_with_accents() {
+        for pad in 0..4 {
+            let text = format!("{}\"d\":\"{}\"", "x".repeat(pad), "日本語".repeat(4000));
+            let html = format!("{{\"lockupViewModel\":{{\"contentId\":\"FFLJU4QJyVU\",{text}}}}}");
+            assert_eq!(parse_page(&html).videos.len(), 1);
+            assert!(parse_channel(&html).lists.is_empty());
+        }
     }
 
     #[test]

@@ -19,13 +19,32 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/010_episode_links.sql"),
     include_str!("../migrations/011_podcasts.sql"),
     include_str!("../migrations/012_podcast_channels.sql"),
+    include_str!("../migrations/013_repair.sql"),
 ];
+
+/// Versión de la base de datos que entiende este programa.
+pub const VERSION: i64 = MIGRATIONS.len() as i64;
 
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
-    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
-    migrate(&conn)?;
+    // Antes de cambiarle nada a una base de datos con cosas, una copia al lado (`serieshub-v12.db`).
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version > 0 && version < VERSION {
+        let copy = path.with_file_name(format!("serieshub-v{version}.db"));
+        if !copy.exists()
+            && let Err(e) = conn.execute("VACUUM INTO ?1", [copy.to_string_lossy()])
+        {
+            eprintln!("[db] copia antes de actualizar: {e}");
+        }
+    }
+    prepare(&conn)?;
     Ok(conn)
+}
+
+/// Deja la conexión lista para usarse y la base de datos en la última versión.
+pub fn prepare(conn: &Connection) -> Result<()> {
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
+    migrate(conn)
 }
 
 #[cfg(test)]
@@ -701,6 +720,43 @@ pub fn save_position(conn: &Connection, item_id: i64, file_id: i64, position: f6
 mod tests {
     use super::*;
 
+    /// Una biblioteca de la 5.8.0 (versión 12): se conserva todo, se arregla lo que toca y queda una copia de antes.
+    #[test]
+    fn upgrades_an_existing_library() {
+        let dir = std::env::temp_dir().join(format!("mediahub-upgrade-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("serieshub.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..12] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 12).unwrap();
+            conn.execute_batch(
+                "INSERT INTO libraries (id, path) VALUES (1, 'D:'), (2, 'E:\\Pelis');
+                 INSERT INTO items (id, title, frame) VALUES (1, 'A', ''), (2, 'B', 'frames/2.jpg');
+                 INSERT INTO files (item_id, library_id, path, added_at) VALUES
+                   (1, 1, 'D:Pelis\\A.mkv', '2026-01-01'), (2, 2, 'E:\\Pelis\\B.mkv', '2026-01-01');
+                 INSERT INTO history (item_id, watched_at, rating) VALUES (1, '2026-02-03', 4.5);",
+            )
+            .unwrap();
+        }
+        let text = |conn: &Connection, sql: &str| -> String { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        let conn = open(&path).unwrap();
+        assert_eq!(text(&conn, "SELECT group_concat(path, '|') FROM (SELECT path FROM libraries ORDER BY id)"), "D:\\|E:\\Pelis");
+        assert_eq!(text(&conn, "SELECT group_concat(path, '|') FROM (SELECT path FROM files ORDER BY id)"), "D:\\Pelis\\A.mkv|E:\\Pelis\\B.mkv");
+        assert_eq!(text(&conn, "SELECT group_concat(COALESCE(frame, 'NULL'), '|') FROM items"), "NULL|frames/2.jpg");
+        assert_eq!(text(&conn, "SELECT watched_at || ' ' || rating FROM history"), "2026-02-03 4.5");
+        drop(conn);
+        let before = Connection::open(dir.join("serieshub-v12.db")).unwrap();
+        assert_eq!(text(&before, "SELECT path FROM files WHERE id = 1"), "D:Pelis\\A.mkv");
+        // La segunda vez ya no hay nada que hacer.
+        assert_eq!(open(&path).unwrap().query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), VERSION);
+        drop(before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn conn_with_item() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         migrate(&conn).unwrap();
@@ -808,7 +864,7 @@ mod tests {
         drop(conn);
         // Copia en un archivo temporal (así la real no se toca).
         let tmp = std::env::temp_dir().join(format!("serieshub-copy-{}.db", std::process::id()));
-        let c = Connection::open(&src.to_string_lossy().replace("serieshub.db", "serieshub.db")).unwrap();
+        let c = Connection::open(&src).unwrap();
         c.execute("VACUUM INTO ?1", [tmp.to_string_lossy()]).unwrap();
         drop(c);
         let conn = Connection::open(&tmp).unwrap();

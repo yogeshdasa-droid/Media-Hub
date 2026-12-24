@@ -1,9 +1,10 @@
+import type { TFunction } from "i18next";
 import { AlertTriangle, ArrowRightLeft, Bookmark, Check, CheckCheck, Copy, Download, Eye, Languages, Loader2, Pause, Play, Tv, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorText, movieMenu, openMenu } from "../actions";
-import { api, type NowPlaying, type ScanProgress, type TransferInfo } from "../api";
+import { api, type Notice, type NowPlaying, type ScanProgress, type TransferInfo } from "../api";
 import { useStore } from "../store";
 import { formatClock, formatSize } from "../util";
 import { Stars } from "./Stars";
@@ -136,6 +137,34 @@ function RateWatched({ historyId }: { historyId: number }) {
 const NOTICE_ICON = { pendingAvailable: Bookmark, alreadyWatched: Eye, markedWatched: CheckCheck, newEpisode: Tv, subtitleReminder: Languages };
 const isError = (kind: string) => kind === "transferError" || kind === "playError" || kind === "actionError";
 
+/** El título de un aviso. */
+function noticeTitle(t: TFunction, n: Notice): string {
+  if (n.kind === "transferError") return t("transfer.failed");
+  if (n.kind === "playError") return t("playback.failed");
+  if (n.kind === "actionError") return t("common.error");
+  return t(`notice.${n.kind}`, { title: n.title });
+}
+
+/** Los avisos, para los lectores de pantalla: el último que ha salido. El progreso no, que cambia sin parar. */
+function Announcer() {
+  const { t } = useTranslation();
+  const last = useStore((s) => s.notices[s.notices.length - 1]);
+  const scanError = useStore((s) => s.scanError);
+  const failed = useStore((s) => s.transfers.find((tr) => tr.state === "error"));
+  const text = scanError
+    ? `${t(scanError === "tmdb_unauthorized" ? "scan.badKey" : "scan.failed")} ${scanError === "tmdb_unauthorized" ? "" : errorText(scanError)}`
+    : failed
+      ? `${t("transfer.failed")}: ${failed.name}. ${errorText(failed.error)}`
+      : last
+        ? `${noticeTitle(t, last)} ${isError(last.kind) ? errorText(last.detail) : ""}`
+        : "";
+  return (
+    <div className="sr-only" role="status" aria-live="polite">
+      {text.trim()}
+    </div>
+  );
+}
+
 /** Pila de avisos de la esquina: escaneo, reproducción, transferencias, errores y notificaciones. */
 export function Toasts() {
   const { t } = useTranslation();
@@ -148,6 +177,7 @@ export function Toasts() {
 
   return (
     <div className="toasts">
+      <Announcer />
       <AnimatePresence initial={false}>
         {notices
           .filter((n) => n.kind !== "transferDone" && !(n.kind === "transferError" && n.title))
@@ -158,15 +188,7 @@ export function Toasts() {
               <motion.div layout key={n.id} className={error ? "toast error" : "toast clickable"} {...enter} onClick={() => n.itemId && select(n.itemId)}>
                 <Icon size={16} />
                 <div className="toast-text">
-                  <strong>
-                    {n.kind === "transferError"
-                      ? t("transfer.failed")
-                      : n.kind === "playError"
-                        ? t("playback.failed")
-                        : n.kind === "actionError"
-                          ? t("common.error")
-                        : t(`notice.${n.kind}`, { title: n.title })}
-                  </strong>
+                  <strong>{noticeTitle(t, n)}</strong>
                   {error && <small className="toast-error">{errorText(n.detail)}</small>}
                   {n.kind === "markedWatched" && n.detail && <RateWatched historyId={Number(n.detail)} />}
                 </div>
